@@ -1,0 +1,733 @@
+"""
+Milligrad: A tensor-based autograd engine
+Extends Micrograd with n-dimensional tensor support, broadcasting, and optimizers.
+
+References:
+- Micrograd: https://github.com/karpathy/micrograd
+- PyTorch Internals: http://blog.ezyang.com/2019/05/pytorch-internals/
+"""
+
+import math
+import random
+from itertools import product, zip_longest
+from functools import reduce
+import operator
+from typing import Any, Tuple, Optional, Callable, List, Union
+
+
+# --- 1. Core Utilities ---
+
+
+def get_strides(shape: Tuple[int, ...]) -> Tuple[int, ...]:
+    """
+    Compute strides for a given shape in row-major (C-style) order.
+    
+    Strides tell us how many elements to skip in storage to move one step
+    along each dimension.
+    
+    Example:
+        shape (2, 3) -> strides (3, 1)
+        To access element [i, j], we use storage[offset + i*3 + j*1]
+    """
+    if not shape: return ()
+    strides = [1] * len(shape)
+    for i in range(len(shape) - 2, -1, -1):
+        strides[i] = strides[i + 1] * shape[i + 1]
+    return tuple(strides)
+
+
+def broadcast_shapes(s1: Tuple[int, ...], s2: Tuple[int, ...]) -> Tuple[int, ...]:
+    """
+    Compute the broadcasted shape of two shapes following NumPy rules.
+    
+    Rules:
+    1. If shapes have different lengths, prepend 1s to the shorter shape
+    2. For each dimension, they must match or one must be 1
+    3. Output dimension is the maximum (or 1 if one is 1)
+    
+    References: https://numpy.org/doc/stable/user/basics.broadcasting.html
+    """
+    if s1 == s2: return s1
+    diff = len(s1) - len(s2)
+    if diff > 0: s2 = (1,) * diff + s2
+    elif diff < 0: s1 = (1,) * -diff + s1
+    out_shape = []
+    for d1, d2 in zip(s1, s2):
+        if d1 == d2: out_shape.append(d1)
+        elif d1 == 1: out_shape.append(d2)
+        elif d2 == 1: out_shape.append(d1)
+        else: raise ValueError(f"Shape mismatch: {s1} vs {s2}")
+    return tuple(out_shape)
+
+
+def unbroadcast(grad: 'Tensor', target_shape: Tuple[int, ...]) -> 'Tensor':
+    """
+    Reduce a gradient tensor to match the target shape during backpropagation.
+    
+    When forward broadcasting happens, the gradient must be reduced to match
+    the original (smaller) shape by summing over extra dimensions and
+    dimensions that were size 1.
+    """
+    if grad.shape == target_shape: return grad
+    ndim_grad, ndim_target = len(grad.shape), len(target_shape)
+    # Remove leading dimensions
+    for _ in range(ndim_grad - ndim_target):
+        grad = grad.sum(axis=0)
+    # Sum over dimensions that were broadcasted (size 1 in target)
+    axes_to_sum = []
+    for i, (g_dim, t_dim) in enumerate(zip(grad.shape, target_shape)):
+        if t_dim == 1 and g_dim > 1: axes_to_sum.append(i)
+    for axis in reversed(axes_to_sum):
+        grad = grad.sum(axis=axis, keepdim=True)
+    if grad.shape != target_shape:
+        grad = grad.reshape(target_shape)
+    return grad
+
+
+# --- 2. Storage & Tensor ---
+
+
+class Storage:
+    """
+    Simple wrapper around a flat list for tensor data.
+    
+    All tensor data is stored contiguously in this flat list.
+    Strides are used to compute indices into this storage.
+    """
+    def __init__(self, data: Union[List[float], Any]) -> None:
+        self.data = data if isinstance(data, list) else list(data)
+    def __getitem__(self, idx: int) -> float:
+        return self.data[idx]
+    def __setitem__(self, idx: int, val: float) -> None:
+        self.data[idx] = val
+    def __len__(self) -> int:
+        return len(self.data)
+    def clone(self) -> 'Storage':
+        return Storage(self.data[:])
+
+
+class Tensor:
+    """
+    N-dimensional tensor with support for autograd (automatic differentiation).
+    
+    Key concepts:
+    - storage: flat list of all data
+    - shape: tuple describing dimensions
+    - strides: tuple describing step size in storage for each dimension
+    - offset: starting position in storage (for sliced tensors)
+    - grad: gradient tensor (computed during backpropagation)
+    - _prev: set of child tensors (for building computation graph)
+    - _backward: function to compute gradients of children
+    
+    References:
+    - PyTorch Internals: http://blog.ezyang.com/2019/05/pytorch-internals/
+    """
+    def __init__(self, data: Any, shape: Optional[Tuple[int, ...]] = None, strides: Optional[Tuple[int, ...]] = None, offset: int = 0, _children: Tuple['Tensor', ...] = (), _op: str = '', requires_grad: bool = False) -> None:
+        if isinstance(data, Storage):
+            self.storage = data
+            if shape is None: raise ValueError("Shape required when creating from Storage")
+        elif isinstance(data, Tensor):
+            self.storage = data.storage.clone()
+            shape, strides, offset = data.shape, data.strides, data.offset
+        else:
+            flat_data, inferred_shape = self._flatten(data)
+            self.storage = Storage(flat_data)
+            shape = shape if shape is not None else inferred_shape
+
+
+        self.shape = tuple(shape)
+        self.strides = tuple(strides) if strides is not None else get_strides(self.shape)
+        self.offset = offset
+        self.grad = None
+        self.requires_grad = requires_grad
+        self._backward = lambda: None
+        self._prev = set(_children)
+        self._op = _op
+
+
+    @staticmethod
+    def _flatten(data: Any) -> Tuple[List[float], Tuple[int, ...]]:
+        """Recursively flatten nested lists/tuples into a 1D list and infer shape."""
+        if not isinstance(data, (list, tuple)): return [float(data)], ()
+        if len(data) == 0: return [], (0,)
+        flat_data = []
+        first_shape = None
+        for item in data:
+            f, s = Tensor._flatten(item)
+            flat_data.extend(f)
+            if first_shape is None: first_shape = s
+            elif s != first_shape: raise ValueError("Inconsistent shapes in data list")
+        return flat_data, (len(data),) + first_shape
+
+
+    @property
+    def size(self) -> int:
+        return reduce(operator.mul, self.shape, 1)
+
+
+    @property
+    def ndim(self) -> int:
+        return len(self.shape)
+
+
+    def item(self) -> float:
+        """Extract scalar value from single-element tensor."""
+        if self.size != 1: raise ValueError("Only one-element tensors can be converted to scalars")
+        return self.storage[self.offset]
+
+
+    def is_contiguous(self) -> bool:
+        """Check if tensor data is laid out contiguously in memory."""
+        return self.strides == get_strides(self.shape)
+
+
+    def contiguous(self) -> 'Tensor':
+        """Return a contiguous copy of the tensor. If already contiguous, return self."""
+        if self.is_contiguous():
+            return self
+        new_data = []
+        ranges = [range(d) for d in self.shape]
+        for indices in product(*ranges):
+            new_data.append(self.storage[self._get_physical_index(list(indices))])
+        out = Tensor(new_data, self.shape, _children=(self,), _op='Contiguous')
+        out.requires_grad = self.requires_grad
+        def _backward():
+            if not self.requires_grad: return
+            if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            for indices in product(*[range(d) for d in self.shape]):
+                p_self = self.grad._get_physical_index(list(indices))
+                p_out = out.grad._get_physical_index(list(indices))
+                self.grad.storage[p_self] += out.grad.storage[p_out]
+        out._backward = _backward
+        return out
+
+
+    def __repr__(self) -> str:
+        if self.size <= 10:
+            return f"Tensor({self.to_list()}, shape={self.shape})"
+        return f"Tensor(shape={self.shape}, op='{self._op}')"
+
+
+    # --- Creation ---
+    @staticmethod
+    def zeros(shape: Tuple[int, ...]) -> 'Tensor': 
+        """Create tensor filled with zeros."""
+        return Tensor([0.0]*reduce(operator.mul, shape, 1), shape)
+    
+    @staticmethod
+    def ones(shape: Tuple[int, ...]) -> 'Tensor': 
+        """Create tensor filled with ones."""
+        return Tensor([1.0]*reduce(operator.mul, shape, 1), shape)
+    
+    @staticmethod
+    def randn(shape: Tuple[int, ...]) -> 'Tensor':
+        """Create tensor with standard normal distribution."""
+        size = reduce(operator.mul, shape, 1)
+        return Tensor([random.gauss(0, 1) for _ in range(size)], shape)
+    
+    @staticmethod
+    def uniform(shape: Tuple[int, ...], low: float = -1.0, high: float = 1.0) -> 'Tensor':
+        """Create tensor with uniform distribution."""
+        size = reduce(operator.mul, shape, 1)
+        return Tensor([random.uniform(low, high) for _ in range(size)], shape)
+
+
+    def _get_physical_index(self, logical_indices: List[int]) -> int:
+        """Convert logical indices to physical storage index using strides."""
+        idx = self.offset
+        for k, stride in zip(logical_indices, self.strides):
+            idx += k * stride
+        return idx
+
+
+    def to_list(self) -> Any:
+        """Convert tensor to nested Python list."""
+        if self.ndim == 0: return self.storage[self.offset]
+        if self.ndim == 1:
+            return [self.storage[self.offset + i*self.strides[0]] for i in range(self.shape[0])]
+        res = []
+        for i in range(self.shape[0]):
+            sub_shape = self.shape[1:]
+            sub_strides = self.strides[1:]
+            sub_offset = self.offset + i * self.strides[0]
+            sub_tensor = Tensor(self.storage, sub_shape, sub_strides, sub_offset)
+            res.append(sub_tensor.to_list())
+        return res
+
+
+    # --- Slicing ---
+    def __getitem__(self, idx: Any) -> 'Tensor':
+        """
+        Slice a tensor, supporting integer indexing and slice objects.
+        
+        Examples:
+            t[0]           -> first row
+            t[1:3]         -> rows 1-2
+            t[1:3, 2:4]    -> specific subregion
+        """
+        if not isinstance(idx, tuple): idx = (idx,)
+
+        new_shape = []
+        new_strides = []
+        new_offset = self.offset
+
+        if len(idx) > self.ndim: raise IndexError("Too many indices for tensor")
+
+        for i, val in enumerate(idx):
+            dim_len = self.shape[i]
+            stride = self.strides[i]
+
+            if isinstance(val, int):
+                if val < 0: val += dim_len
+                if val < 0 or val >= dim_len: raise IndexError("Index out of bounds")
+                new_offset += val * stride
+            elif isinstance(val, slice):
+                start, stop, step = val.indices(dim_len)
+                dim_new_len = max(0, (stop - start + (step - 1) * (1 if step > 0 else -1)) // step)
+                new_shape.append(dim_new_len)
+                new_strides.append(stride * step)
+                new_offset += start * stride
+            else:
+                raise TypeError("Advanced indexing not supported in Milligrad")
+
+        # Append remaining dimensions
+        for i in range(len(idx), self.ndim):
+            new_shape.append(self.shape[i])
+            new_strides.append(self.strides[i])
+
+        out = Tensor(self.storage, tuple(new_shape), tuple(new_strides), new_offset, _children=(self,), _op='Slice')
+        out.requires_grad = self.requires_grad
+
+        def _backward():
+            if not self.requires_grad: return
+            if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            ranges = [range(d) for d in out.shape]
+            for indices in product(*ranges):
+                p_self = out._get_physical_index(indices)
+                p_out_grad = out.grad._get_physical_index(indices)
+                self.grad.storage[p_self] += out.grad.storage[p_out_grad]
+
+        out._backward = _backward
+        return out
+
+
+    # --- Operations ---
+
+    def reshape(self, new_shape: Tuple[int, ...]) -> 'Tensor':
+        """Reshape tensor to new shape. Copies data if tensor is non-contiguous."""
+        if self.strides != get_strides(self.shape):
+            return self.contiguous().reshape(new_shape)
+        current_size = self.size
+        new_size = reduce(operator.mul, new_shape, 1)
+        if current_size != new_size: raise ValueError(f"Shape mismatch: {self.shape} vs {new_shape}")
+        new_t = Tensor(self.storage, new_shape, offset=self.offset, _children=(self,), _op='Reshape')
+        new_t.requires_grad = self.requires_grad
+        def _backward():
+            if not self.requires_grad: return
+            if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            self.grad += new_t.grad.reshape(self.shape)
+        new_t._backward = _backward
+        return new_t
+
+
+    def permute(self, dims: Tuple[int, ...]) -> 'Tensor':
+        """Permute tensor dimensions (reorder axes)."""
+        new_shape = tuple(self.shape[i] for i in dims)
+        new_strides = tuple(self.strides[i] for i in dims)
+        out = Tensor(self.storage, new_shape, strides=new_strides, offset=self.offset, _children=(self,), _op='Permute')
+        out.requires_grad = self.requires_grad
+        def _backward():
+            if not self.requires_grad: return
+            if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            inv_dims = [0] * len(dims)
+            for i, d in enumerate(dims): inv_dims[d] = i
+            self.grad += out.grad.permute(tuple(inv_dims))
+        out._backward = _backward
+        return out
+
+
+    def transpose(self, dim0: int, dim1: int) -> 'Tensor':
+        """Swap two dimensions."""
+        dims = list(range(self.ndim))
+        dims[dim0], dims[dim1] = dims[dim1], dims[dim0]
+        return self.permute(dims)
+
+
+    def add(self, other: Any) -> 'Tensor':
+        """Element-wise addition with broadcasting."""
+        other = other if isinstance(other, Tensor) else Tensor(other)
+        out_shape = broadcast_shapes(self.shape, other.shape)
+        out = Tensor.zeros(out_shape)
+        out._prev = {self, other}
+        out._op = '+'
+        ranges = [range(d) for d in out_shape]
+        for indices in product(*ranges):
+            idx_self, idx_other = [], []
+            diff_s, diff_o = len(out_shape) - len(self.shape), len(out_shape) - len(other.shape)
+            for dim, i in enumerate(indices):
+                if dim >= diff_s: idx_self.append(0 if self.shape[dim-diff_s] == 1 else i)
+                if dim >= diff_o: idx_other.append(0 if other.shape[dim-diff_o] == 1 else i)
+            p_out = out._get_physical_index(indices)
+            p_self = self._get_physical_index(idx_self)
+            p_other = other._get_physical_index(idx_other)
+            out.storage[p_out] = self.storage[p_self] + other.storage[p_other]
+        out.requires_grad = self.requires_grad or other.requires_grad
+        def _backward():
+            if self.requires_grad:
+                if self.grad is None: self.grad = Tensor.zeros(self.shape)
+                self.grad += unbroadcast(out.grad, self.shape)
+            if other.requires_grad:
+                if other.grad is None: other.grad = Tensor.zeros(other.shape)
+                other.grad += unbroadcast(out.grad, other.shape)
+        out._backward = _backward
+        return out
+
+
+    def mul(self, other: Any) -> 'Tensor':
+        """Element-wise multiplication with broadcasting."""
+        other = other if isinstance(other, Tensor) else Tensor(other)
+        out_shape = broadcast_shapes(self.shape, other.shape)
+        out = Tensor.zeros(out_shape)
+        out._prev = {self, other}
+        out._op = '*'
+        ranges = [range(d) for d in out_shape]
+        for indices in product(*ranges):
+            idx_self = [0 if self.shape[d-(len(out_shape)-len(self.shape))]==1 else i for d,i in enumerate(indices) if d >= len(out_shape)-len(self.shape)]
+            idx_other = [0 if other.shape[d-(len(out_shape)-len(other.shape))]==1 else i for d,i in enumerate(indices) if d >= len(out_shape)-len(other.shape)]
+            p_out = out._get_physical_index(indices)
+            val_self = self.storage[self._get_physical_index(idx_self)]
+            val_other = other.storage[other._get_physical_index(idx_other)]
+            out.storage[p_out] = val_self * val_other
+        out.requires_grad = self.requires_grad or other.requires_grad
+        def _backward():
+            if self.requires_grad:
+                if self.grad is None: self.grad = Tensor.zeros(self.shape)
+                self.grad += unbroadcast(out.grad * other, self.shape)
+            if other.requires_grad:
+                if other.grad is None: other.grad = Tensor.zeros(other.shape)
+                other.grad += unbroadcast(out.grad * self, other.shape)
+        out._backward = _backward
+        return out
+
+
+    def div(self, other: Any) -> 'Tensor':
+        """Element-wise division with broadcasting. Handles division by zero like NumPy."""
+        other = other if isinstance(other, Tensor) else Tensor(other)
+        out_shape = broadcast_shapes(self.shape, other.shape)
+        out = Tensor.zeros(out_shape)
+        out._prev = {self, other}
+        out._op = '/'
+        ranges = [range(d) for d in out_shape]
+        for indices in product(*ranges):
+            idx_self = [0 if self.shape[d-(len(out_shape)-len(self.shape))]==1 else i for d,i in enumerate(indices) if d >= len(out_shape)-len(self.shape)]
+            idx_other = [0 if other.shape[d-(len(out_shape)-len(other.shape))]==1 else i for d,i in enumerate(indices) if d >= len(out_shape)-len(other.shape)]
+            p_out = out._get_physical_index(indices)
+            val_self = self.storage[self._get_physical_index(idx_self)]
+            val_other = other.storage[other._get_physical_index(idx_other)]
+
+            if val_other == 0.0:
+                if val_self == 0.0:
+                    out.storage[p_out] = float('nan')
+                elif val_self > 0.0:
+                    out.storage[p_out] = float('inf')
+                else:
+                    out.storage[p_out] = float('-inf')
+            else:
+                out.storage[p_out] = val_self / val_other
+
+        out.requires_grad = self.requires_grad or other.requires_grad
+        def _backward():
+            if self.requires_grad:
+                if self.grad is None: self.grad = Tensor.zeros(self.shape)
+                self.grad += unbroadcast(out.grad / other, self.shape)
+            if other.requires_grad:
+                if other.grad is None: other.grad = Tensor.zeros(other.shape)
+                other.grad += unbroadcast(out.grad * (-self / (other * other)), other.shape)
+        out._backward = _backward
+        return out
+
+
+    def matmul(self, other: Any) -> 'Tensor':
+        """Matrix multiplication (batched supported)."""
+        other = other if isinstance(other, Tensor) else Tensor(other)
+
+        # Validate shapes
+        if len(self.shape) < 1 or len(other.shape) < 1:
+            raise ValueError(f"matmul: inputs must have at least 1 dimension, got shapes {self.shape} and {other.shape}")
+        if self.shape[-1] != other.shape[-2]:
+            raise ValueError(f"matmul: input shapes {self.shape} and {other.shape} are not compatible for matrix multiplication")
+
+        batch_shape = broadcast_shapes(self.shape[:-2], other.shape[:-2])
+        M, N, P = self.shape[-2], self.shape[-1], other.shape[-1]
+        out_shape = batch_shape + (M, P)
+        out = Tensor.zeros(out_shape)
+        out._prev = {self, other}
+        out._op = '@'
+        ranges = [range(d) for d in batch_shape]
+        for b_idx in product(*ranges):
+            def get_offset(tensor, b_indices):
+                off, diff = tensor.offset, len(batch_shape) - (len(tensor.shape) - 2)
+                for i, idx in enumerate(b_indices):
+                    if i >= diff:
+                        real_dim = i - diff
+                        off += (0 if tensor.shape[real_dim] == 1 else idx) * tensor.strides[real_dim]
+                return off
+            base_s, base_o, base_out = get_offset(self, b_idx), get_offset(other, b_idx), out._get_physical_index(b_idx+(0,0))
+            for i in range(M):
+                for j in range(P):
+                    acc = 0.0
+                    for k in range(N):
+                        acc += self.storage[base_s + i*self.strides[-2] + k*self.strides[-1]] * other.storage[base_o + k*other.strides[-2] + j*other.strides[-1]]
+                    out.storage[base_out + i*out.strides[-2] + j*out.strides[-1]] = acc
+        out.requires_grad = self.requires_grad or other.requires_grad
+        def _backward():
+            if self.requires_grad:
+                if self.grad is None: self.grad = Tensor.zeros(self.shape)
+                self.grad += unbroadcast(out.grad.matmul(other.transpose(-2, -1)), self.shape)
+            if other.requires_grad:
+                if other.grad is None: other.grad = Tensor.zeros(other.shape)
+                other.grad += unbroadcast(self.transpose(-2, -1).matmul(out.grad), other.shape)
+        out._backward = _backward
+        return out
+
+
+    def sum(self, axis: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False) -> 'Tensor':
+        """Sum tensor along specified axes."""
+        if axis is None: axis = tuple(range(self.ndim))
+        if isinstance(axis, int): axis = (axis,)
+        axis = tuple(d if d >= 0 else d + self.ndim for d in axis)
+        out_shape = tuple(1 if i in axis and keepdim else d for i, d in enumerate(self.shape) if keepdim or i not in axis)
+        out = Tensor.zeros(out_shape)
+        out._prev = {self}
+        out._op = 'Sum'
+        ranges = [range(d) for d in self.shape]
+        for indices in product(*ranges):
+            p_self = self._get_physical_index(indices)
+            out_indices = tuple(0 if i in axis and keepdim else idx for i, idx in enumerate(indices) if keepdim or i not in axis)
+            p_out = out._get_physical_index(out_indices)
+            out.storage[p_out] += self.storage[p_self]
+        out.requires_grad = self.requires_grad
+        def _backward():
+            if not self.requires_grad: return
+            if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            grad_out = out.grad
+            if not keepdim:
+                reshape_shape = list(out.shape)
+                for ax in sorted(axis): reshape_shape.insert(ax, 1)
+                grad_out = grad_out.reshape(tuple(reshape_shape))
+            self.grad += grad_out
+        out._backward = _backward
+        return out
+
+
+    def max(self, axis: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False) -> 'Tensor':
+        """Maximum value along specified axes (for stable softmax)."""
+        if axis is None: axis = tuple(range(self.ndim))
+        if isinstance(axis, int): axis = (axis,)
+        axis = tuple(d if d >= 0 else d + self.ndim for d in axis)
+        out_shape = tuple(1 if i in axis and keepdim else d for i, d in enumerate(self.shape) if keepdim or i not in axis)
+        out = Tensor([-float('inf')]*reduce(operator.mul, out_shape, 1), out_shape)
+        out._prev = {self}
+        out._op = 'Max'
+
+        ranges = [range(d) for d in self.shape]
+        for indices in product(*ranges):
+            p_self = self._get_physical_index(indices)
+            val = self.storage[p_self]
+            out_indices = tuple(0 if i in axis and keepdim else idx for i, idx in enumerate(indices) if keepdim or i not in axis)
+            p_out = out._get_physical_index(out_indices)
+            if val > out.storage[p_out]:
+                out.storage[p_out] = val
+
+        out.requires_grad = self.requires_grad
+        def _backward():
+            if not self.requires_grad: return
+            if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            ranges = [range(d) for d in self.shape]
+            for indices in product(*ranges):
+                p_self = self._get_physical_index(indices)
+                out_indices = tuple(0 if i in axis and keepdim else idx for i, idx in enumerate(indices) if keepdim or i not in axis)
+                p_out = out._get_physical_index(out_indices)
+                if self.storage[p_self] == out.storage[p_out]:
+                     p_grad_out = out.grad._get_physical_index(out_indices)
+                     p_grad_self = self.grad._get_physical_index(indices)
+                     self.grad.storage[p_grad_self] += out.grad.storage[p_grad_out]
+
+        out._backward = _backward
+        return out
+
+
+    def mean(self, axis: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False) -> 'Tensor':
+        """Mean of tensor along specified axes."""
+        s = self.sum(axis=axis, keepdim=keepdim)
+        if axis is None:
+            count = self.size
+        else:
+            axes = (axis,) if isinstance(axis, int) else axis
+            axes = tuple(d if d >= 0 else d + self.ndim for d in axes)
+            count = reduce(operator.mul, [self.shape[d] for d in axes], 1)
+        return s / Tensor([float(count)], (1,))
+
+
+    def exp(self) -> 'Tensor':
+        """Exponential function."""
+        out = Tensor.zeros(self.shape)
+        out._prev = {self}
+        out._op = 'Exp'
+        ranges = [range(d) for d in self.shape]
+        for indices in product(*ranges):
+            p_idx = self._get_physical_index(indices)
+            out.storage[p_idx] = math.exp(self.storage[p_idx])
+        out.requires_grad = self.requires_grad
+        def _backward():
+            if not self.requires_grad: return
+            if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            self.grad += out * out.grad
+        out._backward = _backward
+        return out
+
+
+    def log(self) -> 'Tensor':
+        """Natural logarithm. Handles zero and negative values like NumPy."""
+        out = Tensor.zeros(self.shape)
+        out._prev = {self}
+        out._op = 'Log'
+        ranges = [range(d) for d in self.shape]
+        for indices in product(*ranges):
+            p_idx = self._get_physical_index(indices)
+            val = self.storage[p_idx]
+            if val <= 0.0:
+                if val == 0.0:
+                    out.storage[p_idx] = float('-inf')
+                else:  # negative value
+                    out.storage[p_idx] = float('nan')
+            else:
+                out.storage[p_idx] = math.log(val)
+        out.requires_grad = self.requires_grad
+        def _backward():
+            if not self.requires_grad: return
+            if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            # Derivative of log(x) is 1/x
+            # For x <= 0, derivative is nan (handled by div method)
+            self.grad += out.grad.div(self)
+        out._backward = _backward
+        return out
+
+
+    def pow(self, exponent: float) -> 'Tensor':
+        """Power function."""
+        out = Tensor.zeros(self.shape)
+        out._prev = {self}
+        out._op = f'^{exponent}'
+        ranges = [range(d) for d in self.shape]
+        for indices in product(*ranges):
+            p_idx = self._get_physical_index(indices)
+            out.storage[p_idx] = self.storage[p_idx] ** exponent
+        out.requires_grad = self.requires_grad
+        def _backward():
+            if not self.requires_grad: return
+            if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            self.grad += (self.pow(exponent - 1) * exponent) * out.grad
+        out._backward = _backward
+        return out
+
+
+    def relu(self) -> 'Tensor':
+        """ReLU activation: max(0, x)."""
+        out = Tensor.zeros(self.shape)
+        out._prev = {self}
+        out._op = 'ReLU'
+        ranges = [range(d) for d in self.shape]
+        for indices in product(*ranges):
+            p_idx = self._get_physical_index(indices)
+            val = self.storage[p_idx]
+            out.storage[out._get_physical_index(indices)] = val if val > 0 else 0.0
+        out.requires_grad = self.requires_grad
+        def _backward():
+            if not self.requires_grad: return
+            if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            ranges = [range(d) for d in self.shape]
+            for indices in product(*ranges):
+                if self.storage[self._get_physical_index(indices)] > 0:
+                    p_gs = self.grad._get_physical_index(indices)
+                    p_go = out.grad._get_physical_index(indices)
+                    self.grad.storage[p_gs] += out.grad.storage[p_go]
+        out._backward = _backward
+        return out
+
+
+    def tanh(self) -> 'Tensor':
+        """Tanh activation: (e^x - e^-x) / (e^x + e^-x)."""
+        out = Tensor.zeros(self.shape)
+        out._prev = {self}
+        out._op = 'Tanh'
+        ranges = [range(d) for d in self.shape]
+        for indices in product(*ranges):
+            p_idx = self._get_physical_index(indices)
+            out.storage[p_idx] = math.tanh(self.storage[p_idx])
+        out.requires_grad = self.requires_grad
+        def _backward():
+            if not self.requires_grad: return
+            if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            # 1 - tanh^2
+            grad_local = Tensor.ones(self.shape) - (out.pow(2))
+            self.grad += grad_local * out.grad
+        out._backward = _backward
+        return out
+
+
+    def sigmoid(self) -> 'Tensor':
+        """Sigmoid activation: 1 / (1 + e^-x)."""
+        out = Tensor.zeros(self.shape)
+        out._prev = {self}
+        out._op = 'Sigmoid'
+        ranges = [range(d) for d in self.shape]
+        for indices in product(*ranges):
+            p_idx = self._get_physical_index(indices)
+            val = self.storage[p_idx]
+            out.storage[p_idx] = 1.0 / (1.0 + math.exp(-val))
+        out.requires_grad = self.requires_grad
+        def _backward():
+            if not self.requires_grad: return
+            if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            # y * (1 - y)
+            grad_local = out * (Tensor.ones(self.shape) - out)
+            self.grad += grad_local * out.grad
+        out._backward = _backward
+        return out
+
+
+    def backward(self) -> None:
+        """
+        Backpropagate gradients through the computation graph.
+        
+        Uses topological sort to ensure gradients flow in correct order.
+        Only works for scalar outputs.
+        """
+        if self.size != 1: raise RuntimeError("grad can be implicitly created only for scalar outputs")
+        topo = []
+        visited = set()
+        def build_topo(v):
+            if v not in visited:
+                visited.add(v)
+                for child in v._prev:
+                    build_topo(child)
+                topo.append(v)
+        build_topo(self)
+        self.grad = Tensor([1.0], (1,))
+        for node in reversed(topo):
+            node._backward()
+
+
+    # --- Operator Overloads ---
+    def __add__(self, other: Any) -> 'Tensor': return self.add(other)
+    def __mul__(self, other: Any) -> 'Tensor': return self.mul(other)
+    def __pow__(self, other: float) -> 'Tensor': return self.pow(other)
+    def __sub__(self, other: Any) -> 'Tensor': return self.add(other * -1)
+    def __neg__(self) -> 'Tensor': return self * -1
+    def __truediv__(self, other: Any) -> 'Tensor': return self.div(other)
+    def __matmul__(self, other: Any) -> 'Tensor': return self.matmul(other)
+    def __radd__(self, other: Any) -> 'Tensor': return Tensor(other) + self
+    def __rmul__(self, other: Any) -> 'Tensor': return Tensor(other) * self
+    def __rsub__(self, other: Any) -> 'Tensor': return Tensor(other) - self
+    def __rtruediv__(self, other: Any) -> 'Tensor': return Tensor(other) * (self ** -1)
