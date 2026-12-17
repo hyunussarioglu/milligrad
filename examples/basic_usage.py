@@ -4,9 +4,9 @@ Milligrad Basic Usage Example
 Demonstrates:
 - Tensor creation and ops
 - Mini neural network (Sequential, Linear, Tanh)
-- One step of training with optimizer and loss
+- Inference without graph recording and training with a fresh graph per step
 """
-from milligrad import Tensor, Sequential, Linear, Tanh, Adam, MSELoss
+from milligrad import Tensor, Sequential, Linear, Tanh, Adam, MSELoss, no_grad
 
 
 def main():
@@ -35,8 +35,9 @@ def main():
     data_x = Tensor([[0.5, -0.2], [0.1, 0.4], [-0.3, 0.2]])
     data_y = Tensor([[1.0], [0.0], [1.0]])
 
-    # Forward
-    pred = model(data_x)
+    # Inference does not need a computation graph.
+    with no_grad():
+        pred = model(data_x)
     print("Predictions before training:\n", pred.to_list())
 
     # 3. Training with Optimizer and Loss
@@ -49,13 +50,14 @@ def main():
         loss = criterion(output, data_y)
         # Backward
         optimizer.zero_grad()
-        loss.backward()
+        loss.backward(retain_graph=False)
         optimizer.step()
 
         if (epoch+1) % 2 == 0:
             print(f"Epoch {epoch+1}, Loss: {loss.item():.4f}")
 
-    print("Predictions after training:\n", model(data_x).to_list())
+    with no_grad():
+        print("Predictions after training:\n", model(data_x).to_list())
 
 
 if __name__ == "__main__":

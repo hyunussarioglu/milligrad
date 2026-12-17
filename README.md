@@ -9,7 +9,8 @@ A **tensor-based autograd engine** with full support for **n-dimensional arrays*
 - **Tensor Slicing**: Efficient slicing with proper gradient propagation
 - **Advanced Operations**: Matrix multiplication, reshaping, permutations, reductions (sum, max, mean)
 - **Contiguity Handling**: Safe reshape with automatic contiguous copies for non-contiguous tensors
-- **Gradient Control**: `requires_grad` flag for selective gradient computation (like PyTorch)
+- **Gradient control** with `requires_grad`, `no_grad()`, and `Tensor.detach()`
+- **Graph visualization** with `to_dot()` for inspecting operations, shapes, and gradients
 - **Activation Functions**: ReLU, Tanh, Sigmoid
 - **Loss Functions**: MSE Loss and Cross-Entropy Loss with numerical stability
 - **Optimizers**: SGD with momentum and Adam optimizer
@@ -26,10 +27,13 @@ Milligrad is inspired by the design principles from:
 milligrad/
 ├── __init__.py        # Package initialization and exports
 ├── engine.py          # Core Tensor class with autograd and utilities
+├── grad_mode.py       # Gradient recording contexts
+├── graph.py           # Graphviz DOT export
 ├── nn.py              # Neural network modules
 ├── optim.py           # Optimizers (SGD, Adam)
 └── losses.py          # Loss functions
 examples/
+├── autograd_graph.py  # Visualize the gradient of a shared bias
 ├── basic_usage.py     # Basic usage examples
 ├── broadcasting_edge_cases.py # Broadcasting demonstrations
 └── notebook_tutorial.ipynb    # Interactive tutorial notebook
@@ -99,7 +103,7 @@ for epoch in range(100):
     
     # Backward pass
     optimizer.zero_grad()
-    loss.backward()
+    loss.backward(retain_graph=False)
     optimizer.step()
     
     print(f"Epoch {epoch}, Loss: {loss.item():.4f}")
@@ -193,6 +197,72 @@ sums those contributions into each input's original shape.
 
 ```
 
+### 5. Control gradient recording
+
+Use `no_grad()` for inference. New results have no history, and the original
+parameters are still ready for training when the block ends.
+
+```pycon
+>>> from milligrad import Tensor, is_grad_enabled, no_grad
+>>> x = Tensor(3.0, requires_grad=True)
+>>> with no_grad():
+...     prediction = x * x
+>>> prediction.item(), prediction.requires_grad
+(9.0, False)
+>>> is_grad_enabled(), x.requires_grad
+(True, True)
+
+```
+
+You can also decorate a function with `@no_grad()`. Nested blocks restore
+the previous mode, even on exceptions. A tensor explicitly created with
+`requires_grad=True` keeps that setting.
+
+Use `detach()` to stop gradients on just one path. In this example only
+the first factor contributes a derivative, so the gradient is 3.
+
+```pycon
+>>> x = Tensor(3.0, requires_grad=True)
+>>> loss = x * x.detach()
+>>> loss.backward()
+>>> x.grad.item()
+3.0
+
+```
+
+A detached tensor shares storage, shape, strides, and offset with the original.
+Use `Tensor(x)` for an independent copy. Avoid editing shared data between
+forward and backward passes. Milligrad checks writes through `storage[i]`
+for saved values, but direct edits to the raw `storage.data` list bypass the check.
+
+### 6. Inspect and release the graph
+
+In the [graph example](examples/autograd_graph.py), `shifted = x + bias`
+feeds both inputs of a multiplication. The numbered arrows show those
+two uses. The scalar bias receives the sum of the two elementwise
+gradients, `3 + 5 = 8`.
+
+![The bias gradient is 8 and the two input gradients are 3 and 5.](examples/autograd_graph.svg)
+
+Import `to_dot` from `milligrad` and call `to_dot(loss, names={x: "x", loss: "loss"})`
+to get Graphviz DOT text. Call it after `backward()` to see gradients for tensors with up to four
+elements. You can generate the text with Python alone. To render an SVG,
+install [Graphviz](https://graphviz.org/download/) and run the example
+from the repository root.
+
+```bash
+python -m examples.autograd_graph | dot -Tsvg -o graph.svg
+```
+
+By default, `backward()` keeps the graph so you can inspect it or run it
+again. Repeated calls accumulate gradients on leaves and recompute
+intermediate gradients. Gradient calculations themselves record no history.
+
+Use `loss.backward(retain_graph=False)` on the final pass to release saved
+inputs and backward rules. If two losses share an intermediate, keep the
+graph until both have used it. A later backward pass through a released
+operation raises `RuntimeError` and requires a fresh forward pass.
+
 ## Performance Notes
 
 Milligrad prioritizes **educational clarity** over performance:
@@ -247,6 +317,7 @@ Step  | Milligrad Loss    | PyTorch Loss      | Diff
 The `examples/` directory contains runnable scripts and tutorials:
 
 - **`basic_usage.py`** - Essential operations: tensors, neural networks, training loops
+- **`autograd_graph.py`** prints the DOT graph for a sum of squares with a broadcast bias.
 - **`broadcasting_edge_cases.py`** - Broadcasting behavior and error cases
 - **`notebook_tutorial.ipynb`** - Interactive Jupyter notebook tutorial
 
