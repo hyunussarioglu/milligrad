@@ -123,26 +123,61 @@ class Tensor:
     - PyTorch Internals: http://blog.ezyang.com/2019/05/pytorch-internals/
     """
     def __init__(self, data: Any, shape: Optional[Tuple[int, ...]] = None, strides: Optional[Tuple[int, ...]] = None, offset: int = 0, _children: Tuple['Tensor', ...] = (), _op: str = '', requires_grad: bool = False) -> None:
+        # Accept integer indices without silently truncating floats.
+        try:
+            if shape is not None:
+                shape = tuple(map(operator.index, shape))
+            if strides is not None:
+                strides = tuple(map(operator.index, strides))
+            offset = operator.index(offset)
+        except TypeError:
+            raise ValueError("Tensor shape, strides and offset must use integers") from None
+        if shape is not None and any(d < 0 for d in shape):
+            raise ValueError(f"Expected nonnegative dimensions, got shape {shape}")
+
         if isinstance(data, Storage):
             self.storage = data
             if shape is None: raise ValueError("Shape required when creating from Storage")
         elif isinstance(data, Tensor):
+            if strides is not None or offset != 0:
+                raise ValueError("Use the tensor's storage to specify new strides or offset")
+            if shape is not None and shape != data.shape:
+                data = data.reshape(shape)
             self.storage = data.storage.clone()
             shape, strides, offset = data.shape, data.strides, data.offset
         else:
             flat_data, inferred_shape = self._flatten(data)
             self.storage = Storage(flat_data)
             shape = shape if shape is not None else inferred_shape
+            # A dense input owns exactly the values described by its shape.
+            if strides is None and offset == 0 and math.prod(shape) != len(flat_data):
+                raise ValueError(f"Cannot fit {len(flat_data)} values into shape {shape}")
 
-
-        self.shape = tuple(shape)
-        self.strides = tuple(strides) if strides is not None else get_strides(self.shape)
+        self.shape = shape
+        self.strides = strides if strides is not None else get_strides(self.shape)
         self.offset = offset
+        if isinstance(data, Storage) or strides is not None or offset != 0:
+            self._validate_view()
         self.grad = None
         self.requires_grad = requires_grad
         self._backward = lambda: None
         self._prev = set(_children)
         self._op = _op
+
+
+    def _validate_view(self) -> None:
+        """A view may use part of storage, but every reachable index must fit."""
+        if len(self.strides) != self.ndim:
+            raise ValueError("Expected one stride per dimension")
+        if self.size == 0:
+            return  # Empty slices never access storage.
+        first = last = self.offset
+        for dim, stride in zip(self.shape, self.strides):
+            span = (dim - 1) * stride
+            first += min(0, span)
+            last += max(0, span)
+        if first < 0 or last >= len(self.storage):
+            raise ValueError("Tensor view extends outside its storage")
 
 
     @staticmethod
@@ -535,7 +570,7 @@ class Tensor:
 
 
     def max(self, axis: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False) -> 'Tensor':
-        """Maximum value along specified axes (for stable softmax)."""
+        """Reduce along the given axes, sharing gradients equally among tied maxima."""
         if axis is None: axis = tuple(range(self.ndim))
         if isinstance(axis, int): axis = (axis,)
         axis = tuple(d if d >= 0 else d + self.ndim for d in axis)
@@ -543,6 +578,7 @@ class Tensor:
         out = Tensor([-float('inf')]*reduce(operator.mul, out_shape, 1), out_shape)
         out._prev = {self}
         out._op = 'Max'
+        max_counts = [0] * out.size
 
         ranges = [range(d) for d in self.shape]
         for indices in product(*ranges):
@@ -552,6 +588,9 @@ class Tensor:
             p_out = out._get_physical_index(out_indices)
             if val > out.storage[p_out]:
                 out.storage[p_out] = val
+                max_counts[p_out] = 1
+            elif val == out.storage[p_out]:
+                max_counts[p_out] += 1
 
         out.requires_grad = self.requires_grad
         def _backward():
@@ -563,9 +602,9 @@ class Tensor:
                 out_indices = tuple(0 if i in axis and keepdim else idx for i, idx in enumerate(indices) if keepdim or i not in axis)
                 p_out = out._get_physical_index(out_indices)
                 if self.storage[p_self] == out.storage[p_out]:
-                     p_grad_out = out.grad._get_physical_index(out_indices)
-                     p_grad_self = self.grad._get_physical_index(indices)
-                     self.grad.storage[p_grad_self] += out.grad.storage[p_grad_out]
+                    p_grad_out = out.grad._get_physical_index(out_indices)
+                    p_grad_self = self.grad._get_physical_index(indices)
+                    self.grad.storage[p_grad_self] += out.grad.storage[p_grad_out] / max_counts[p_out]
 
         out._backward = _backward
         return out
