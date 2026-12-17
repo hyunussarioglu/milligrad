@@ -166,15 +166,23 @@ print(a.grad)    # Gradient of loss w.r.t. a
 
 ### 4. Gradient Unbroadcasting
 
-Gradients automatically reduce to match original tensor shapes:
+Adding a row of shape `(1, 2)` to a column of shape `(3, 1)` uses each
+row element three times and each column element twice. The backward pass
+sums those contributions into each input's original shape.
 
-```python
-a = Tensor([[1, 2]])    # shape (1, 2)
-a.requires_grad = True
-b = Tensor([1, 2, 3])   # shape (3,)
-b.requires_grad = True
-c = a + b               # shape (3, 2) after broadcasting
-# When backward: a.grad has shape (1, 2), b.grad has shape (3,)
+```pycon
+>>> from milligrad import Tensor
+>>> a = Tensor([[1, 2]], requires_grad=True)
+>>> b = Tensor([[1], [2], [3]], requires_grad=True)
+>>> c = a + b
+>>> c.shape
+(3, 2)
+>>> c.sum().backward()
+>>> a.grad.to_list()
+[[3.0, 3.0]]
+>>> b.grad.to_list()
+[[2.0], [2.0], [2.0]]
+
 ```
 
 ## Performance Notes

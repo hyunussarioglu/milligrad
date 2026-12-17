@@ -10,7 +10,12 @@ Provides high-level components for building neural networks:
 
 import math
 from milligrad.engine import Tensor
-from typing import Any, List
+from typing import Any, Iterable, List
+
+
+def _unique_parameters(params: Iterable[Tensor]) -> List[Tensor]:
+    """Keep each tensor once by identity, in first-seen order."""
+    return list({id(p): p for p in params}.values())
 
 
 class Module:
@@ -70,8 +75,8 @@ class Sequential(Module):
         return x
     
     def parameters(self) -> List[Tensor]:
-        """Collect parameters from all child layers."""
-        return [p for layer in self.layers for p in layer.parameters()]
+        """Collect parameters from all child layers, counting shared tensors once."""
+        return _unique_parameters(p for layer in self.layers for p in layer.parameters())
 
 
 class ReLU(Module):
