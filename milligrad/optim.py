@@ -8,21 +8,22 @@ Implements common optimization algorithms:
 
 import math
 from milligrad.engine import Tensor
-from typing import List, Dict, Tuple, Any, Optional
+from milligrad.nn import _unique_parameters
+from typing import Iterable, Tuple
 
 
 class Optimizer:
     """Base class for all optimizers."""
     
-    def __init__(self, params: List[Tensor], lr: float) -> None:
+    def __init__(self, params: Iterable[Tensor], lr: float) -> None:
         """
         Initialize optimizer.
         
         Args:
-            params: List of tensors to optimize
+            params: Iterable of tensors to optimize, updated once per distinct tensor
             lr: Learning rate
         """
-        self.params = params
+        self.params = _unique_parameters(params)
         self.lr = lr
     
     def zero_grad(self) -> None:
@@ -43,18 +44,18 @@ class SGD(Optimizer):
         p = p - lr * v
     """
     
-    def __init__(self, params: List[Tensor], lr: float = 0.01, momentum: float = 0.0) -> None:
+    def __init__(self, params: Iterable[Tensor], lr: float = 0.01, momentum: float = 0.0) -> None:
         """
         Initialize SGD optimizer.
         
         Args:
-            params: List of tensors to optimize
+            params: Iterable of tensors to optimize
             lr: Learning rate (default: 0.01)
             momentum: Momentum coefficient (default: 0.0)
         """
         super().__init__(params, lr)
         self.momentum = momentum
-        self.velocities = {id(p): Tensor.zeros(p.shape) for p in params}
+        self.velocities = {id(p): Tensor.zeros(p.shape) for p in self.params}
 
     def step(self) -> None:
         """Perform one optimization step."""
@@ -88,12 +89,12 @@ class Adam(Optimizer):
     - Kingma & Ba, "Adam: A Method for Stochastic Optimization" (2014)
     """
     
-    def __init__(self, params: List[Tensor], lr: float = 0.001, betas: Tuple[float, float] = (0.9, 0.999), eps: float = 1e-8) -> None:
+    def __init__(self, params: Iterable[Tensor], lr: float = 0.001, betas: Tuple[float, float] = (0.9, 0.999), eps: float = 1e-8) -> None:
         """
         Initialize Adam optimizer.
         
         Args:
-            params: List of tensors to optimize
+            params: Iterable of tensors to optimize
             lr: Learning rate (default: 0.001)
             betas: Exponential decay rates for 1st and 2nd moments (default: (0.9, 0.999))
             eps: Small constant for numerical stability (default: 1e-8)
@@ -103,9 +104,9 @@ class Adam(Optimizer):
         self.eps = eps
         self.t = 0  # Time step
         # Initialize 1st moment (mean) estimates
-        self.m = {id(p): Tensor.zeros(p.shape) for p in params}
+        self.m = {id(p): Tensor.zeros(p.shape) for p in self.params}
         # Initialize 2nd moment (variance) estimates
-        self.v = {id(p): Tensor.zeros(p.shape) for p in params}
+        self.v = {id(p): Tensor.zeros(p.shape) for p in self.params}
 
     def step(self) -> None:
         """Perform one optimization step."""

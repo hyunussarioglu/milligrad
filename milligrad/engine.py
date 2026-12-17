@@ -9,7 +9,7 @@ References:
 
 import math
 import random
-from itertools import product, zip_longest
+from itertools import product
 from functools import reduce
 import operator
 from typing import Any, Tuple, Optional, Callable, List, Union
@@ -283,8 +283,7 @@ class Tensor:
                 new_offset += val * stride
             elif isinstance(val, slice):
                 start, stop, step = val.indices(dim_len)
-                dim_new_len = max(0, (stop - start + (step - 1) * (1 if step > 0 else -1)) // step)
-                new_shape.append(dim_new_len)
+                new_shape.append(len(range(start, stop, step)))
                 new_strides.append(stride * step)
                 new_offset += start * stride
             else:
@@ -301,9 +300,12 @@ class Tensor:
         def _backward():
             if not self.requires_grad: return
             if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            # The parent gradient can have different strides and offset from the
+            # parent view. Apply the same logical slice to its own storage.
+            grad_view = self.grad[idx]
             ranges = [range(d) for d in out.shape]
             for indices in product(*ranges):
-                p_self = out._get_physical_index(indices)
+                p_self = grad_view._get_physical_index(indices)
                 p_out_grad = out.grad._get_physical_index(indices)
                 self.grad.storage[p_self] += out.grad.storage[p_out_grad]
 
@@ -448,12 +450,24 @@ class Tensor:
 
 
     def matmul(self, other: Any) -> 'Tensor':
-        """Matrix multiplication (batched supported)."""
+        """Multiply vectors or matrices, broadcasting any batch dimensions."""
         other = other if isinstance(other, Tensor) else Tensor(other)
 
-        # Validate shapes
-        if len(self.shape) < 1 or len(other.shape) < 1:
+        if self.ndim == 0 or other.ndim == 0:
             raise ValueError(f"matmul: inputs must have at least 1 dimension, got shapes {self.shape} and {other.shape}")
+        if self.ndim == 1 or other.ndim == 1:
+            # Promote vectors to a row or column, then undo just those axes.
+            # Reshape also routes gradients through the existing matrix rules.
+            left = self.reshape((1, self.size)) if self.ndim == 1 else self
+            right = other.reshape((other.size, 1)) if other.ndim == 1 else other
+            result = left @ right
+            shape = list(result.shape)
+            if self.ndim == 1:
+                del shape[-2]
+            if other.ndim == 1:
+                del shape[-1]
+            return result.reshape(tuple(shape))
+
         if self.shape[-1] != other.shape[-2]:
             raise ValueError(f"matmul: input shapes {self.shape} and {other.shape} are not compatible for matrix multiplication")
 
@@ -569,16 +583,18 @@ class Tensor:
         return s / Tensor([float(count)], (1,))
 
 
+    def _unary(self, op: str, fn: Callable[[float], float]) -> 'Tensor':
+        """Read elements in logical order and write a new contiguous result."""
+        ranges = [range(d) for d in self.shape]
+        data = [fn(self.storage[self._get_physical_index(idx)]) for idx in product(*ranges)]
+        return Tensor(Storage(data), self.shape, _children=(self,), _op=op,
+                      requires_grad=self.requires_grad)
+
+
     def exp(self) -> 'Tensor':
         """Exponential function."""
-        out = Tensor.zeros(self.shape)
-        out._prev = {self}
-        out._op = 'Exp'
-        ranges = [range(d) for d in self.shape]
-        for indices in product(*ranges):
-            p_idx = self._get_physical_index(indices)
-            out.storage[p_idx] = math.exp(self.storage[p_idx])
-        out.requires_grad = self.requires_grad
+        out = self._unary('Exp', math.exp)
+
         def _backward():
             if not self.requires_grad: return
             if self.grad is None: self.grad = Tensor.zeros(self.shape)
@@ -589,26 +605,17 @@ class Tensor:
 
     def log(self) -> 'Tensor':
         """Natural logarithm. Handles zero and negative values like NumPy."""
-        out = Tensor.zeros(self.shape)
-        out._prev = {self}
-        out._op = 'Log'
-        ranges = [range(d) for d in self.shape]
-        for indices in product(*ranges):
-            p_idx = self._get_physical_index(indices)
-            val = self.storage[p_idx]
-            if val <= 0.0:
-                if val == 0.0:
-                    out.storage[p_idx] = float('-inf')
-                else:  # negative value
-                    out.storage[p_idx] = float('nan')
-            else:
-                out.storage[p_idx] = math.log(val)
-        out.requires_grad = self.requires_grad
+        def safe_log(x):
+            if x == 0:
+                return -math.inf
+            return math.log(x) if x > 0 else math.nan
+
+        out = self._unary('Log', safe_log)
+
         def _backward():
             if not self.requires_grad: return
             if self.grad is None: self.grad = Tensor.zeros(self.shape)
             # Derivative of log(x) is 1/x
-            # For x <= 0, derivative is nan (handled by div method)
             self.grad += out.grad.div(self)
         out._backward = _backward
         return out
@@ -616,17 +623,13 @@ class Tensor:
 
     def pow(self, exponent: float) -> 'Tensor':
         """Power function."""
-        out = Tensor.zeros(self.shape)
-        out._prev = {self}
-        out._op = f'^{exponent}'
-        ranges = [range(d) for d in self.shape]
-        for indices in product(*ranges):
-            p_idx = self._get_physical_index(indices)
-            out.storage[p_idx] = self.storage[p_idx] ** exponent
-        out.requires_grad = self.requires_grad
+        out = self._unary(f'^{exponent}', lambda x: x ** exponent)
+
         def _backward():
             if not self.requires_grad: return
             if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            # x**0 is constant. Evaluating x**(-1) would fail at x = 0.
+            if exponent == 0: return
             self.grad += (self.pow(exponent - 1) * exponent) * out.grad
         out._backward = _backward
         return out
@@ -634,15 +637,8 @@ class Tensor:
 
     def relu(self) -> 'Tensor':
         """ReLU activation: max(0, x)."""
-        out = Tensor.zeros(self.shape)
-        out._prev = {self}
-        out._op = 'ReLU'
-        ranges = [range(d) for d in self.shape]
-        for indices in product(*ranges):
-            p_idx = self._get_physical_index(indices)
-            val = self.storage[p_idx]
-            out.storage[out._get_physical_index(indices)] = val if val > 0 else 0.0
-        out.requires_grad = self.requires_grad
+        out = self._unary('ReLU', lambda x: x if x > 0 else 0.0)
+
         def _backward():
             if not self.requires_grad: return
             if self.grad is None: self.grad = Tensor.zeros(self.shape)
@@ -658,14 +654,8 @@ class Tensor:
 
     def tanh(self) -> 'Tensor':
         """Tanh activation: (e^x - e^-x) / (e^x + e^-x)."""
-        out = Tensor.zeros(self.shape)
-        out._prev = {self}
-        out._op = 'Tanh'
-        ranges = [range(d) for d in self.shape]
-        for indices in product(*ranges):
-            p_idx = self._get_physical_index(indices)
-            out.storage[p_idx] = math.tanh(self.storage[p_idx])
-        out.requires_grad = self.requires_grad
+        out = self._unary('Tanh', math.tanh)
+
         def _backward():
             if not self.requires_grad: return
             if self.grad is None: self.grad = Tensor.zeros(self.shape)
@@ -678,15 +668,13 @@ class Tensor:
 
     def sigmoid(self) -> 'Tensor':
         """Sigmoid activation: 1 / (1 + e^-x)."""
-        out = Tensor.zeros(self.shape)
-        out._prev = {self}
-        out._op = 'Sigmoid'
-        ranges = [range(d) for d in self.shape]
-        for indices in product(*ranges):
-            p_idx = self._get_physical_index(indices)
-            val = self.storage[p_idx]
-            out.storage[p_idx] = 1.0 / (1.0 + math.exp(-val))
-        out.requires_grad = self.requires_grad
+        def stable_sigmoid(x):
+            # Use a nonpositive exponent on both sides of zero.
+            z = math.exp(-abs(x))
+            return 1.0 / (1.0 + z) if x >= 0 else z / (1.0 + z)
+
+        out = self._unary('Sigmoid', stable_sigmoid)
+
         def _backward():
             if not self.requires_grad: return
             if self.grad is None: self.grad = Tensor.zeros(self.shape)
@@ -700,21 +688,34 @@ class Tensor:
     def backward(self) -> None:
         """
         Backpropagate gradients through the computation graph.
-        
-        Uses topological sort to ensure gradients flow in correct order.
-        Only works for scalar outputs.
+
+        Each pass recomputes intermediate gradients and accumulates into
+        leaves. Only single-element outputs have an implicit seed gradient.
         """
         if self.size != 1: raise RuntimeError("grad can be implicitly created only for scalar outputs")
+        if not self.requires_grad:
+            return
+
+        # Iterative postorder visits every input before its consumers, even
+        # when several branches share it or the graph exceeds Python's stack.
         topo = []
         visited = set()
-        def build_topo(v):
-            if v not in visited:
-                visited.add(v)
-                for child in v._prev:
-                    build_topo(child)
-                topo.append(v)
-        build_topo(self)
-        self.grad = Tensor([1.0], (1,))
+        stack = [(self, False)]
+        while stack:
+            node, expanded = stack.pop()
+            if expanded:
+                topo.append(node)
+            elif node not in visited:
+                visited.add(node)
+                # A view can be a leaf if tracking started after it was made.
+                parents = [p for p in node._prev if p.requires_grad]
+                if parents:
+                    node.grad = None
+                stack.append((node, True))
+                stack.extend((parent, False) for parent in parents)
+
+        seed = Tensor.ones(self.shape)
+        self.grad = seed if self.grad is None else self.grad + seed
         for node in reversed(topo):
             node._backward()
 
