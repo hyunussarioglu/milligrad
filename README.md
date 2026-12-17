@@ -134,6 +134,10 @@ t = Tensor([[1, 2, 3], [4, 5, 6]])
 # strides: (3, 1)
 ```
 
+When you supply a shape for dense data, the element counts must match.
+For example, `Tensor([1, 2, 3], (2,))` raises `ValueError`. A slice can use a
+subset of its parent's storage, including elements in reverse order.
+
 ### 2. Broadcasting
 
 Automatic broadcasting follows NumPy conventions:
@@ -163,6 +167,10 @@ loss = d.sum()
 loss.backward()  # Computes gradients for a, b, c, d
 print(a.grad)    # Gradient of loss w.r.t. a
 ```
+
+When several elements tie for the maximum, `Tensor.max()` divides the
+incoming gradient equally among them within each reduction group. For
+example, the gradient of `max([4, 4, 1])` is `[0.5, 0.5, 0.0]`.
 
 ### 4. Gradient Unbroadcasting
 
@@ -196,17 +204,25 @@ For production use, use [PyTorch](https://pytorch.org/).
 
 ## Testing
 
-Run the full test suite:
+From the repository root, install pytest and run the suite.
 
 ```bash
+python -m pip install pytest
 python -m pytest tests/
 ```
 
-Requires PyTorch for validation:
+The [gradient checks](tests/test_gradcheck.py) compare `backward()` with
+central differences. They perturb each input element by a small amount
+in both directions and estimate the derivative from the change in loss.
+This works for smooth functions. At a tie, the [max tests](tests/test_max.py)
+check the chosen gradient rule directly.
 
 ```bash
-pip install torch
+python -m pytest tests/test_gradcheck.py -q
 ```
+
+PyTorch is optional. Install it with `python -m pip install torch` to run
+the PyTorch comparison test and the demo below.
 
 ## Demo: Milligrad vs PyTorch
 
