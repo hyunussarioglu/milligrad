@@ -1,4 +1,4 @@
-"""Keep the README's gradient unbroadcasting example executable."""
+"""Run the README's interactive examples."""
 
 import doctest
 from pathlib import Path
