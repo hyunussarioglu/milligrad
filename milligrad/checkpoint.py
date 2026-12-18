@@ -7,11 +7,13 @@ import random
 import tempfile
 
 from milligrad._state import finite_number, require_keys
+from milligrad.data import DataLoader
 from milligrad.nn import Module
 from milligrad.optim import Optimizer
 
 
 _VERSION = 1
+_LOADER_VERSION = 2
 
 
 def _check_step(step: int) -> None:
@@ -50,11 +52,12 @@ def _decode_rng(state) -> tuple:
 
 
 def save_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer | None = None,
-                    *, step: int = 0) -> None:
+                    *, step: int = 0, loader: DataLoader | None = None) -> None:
     """Save parameters and the completed step count, optionally including training state.
 
     Pass an optimizer to include its buffers, hyperparameters and Python's
-    random state. A failed write leaves any previous checkpoint in place.
+    random state. Pass the training loader to resume at its next batch.
+    A failed write leaves any previous checkpoint in place.
     """
     _check_step(step)
     training = None
@@ -65,6 +68,9 @@ def save_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer
             "rng_state": random.getstate(),
         }
     checkpoint = {"version": _VERSION, "step": step, "model": model.state_dict(), "training": training}
+    # Keep files readable by older versions when no loader state is needed.
+    if loader is not None:
+        checkpoint.update(version=_LOADER_VERSION, loader=loader.state_dict())
 
     # A temporary file in the same directory lets us replace the target atomically.
     path = Path(path)
@@ -90,12 +96,13 @@ def _unique_keys(pairs):
 
 
 def load_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer | None = None,
-                    *, restore_rng: bool | None = None) -> int:
+                    *, restore_rng: bool | None = None, loader: DataLoader | None = None) -> int:
     """Load into an existing model and return the saved step count.
 
     Pass a matching optimizer to resume training. By default, only resuming
     training restores Python's global random state. The model keeps its
     training/evaluation mode. No gradients or computation graphs are loaded.
+    To resume sampling, pass a loader over the same data in the same order.
     """
     if restore_rng is None:
         restore_rng = optimizer is not None
@@ -103,8 +110,12 @@ def load_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer
         raise TypeError("restore_rng must be a boolean or None")
     with open(path, encoding="utf-8") as file:
         checkpoint = json.load(file, object_pairs_hook=_unique_keys)
-    require_keys(checkpoint, ("version", "step", "model", "training"), "checkpoint")
-    if type(checkpoint["version"]) is not int or checkpoint["version"] != _VERSION:
+    keys = ("version", "step", "model", "training")
+    version = checkpoint.get("version") if isinstance(checkpoint, dict) else None
+    if version == _LOADER_VERSION:
+        keys += ("loader",)
+    require_keys(checkpoint, keys, "checkpoint")
+    if type(version) is not int or version not in (_VERSION, _LOADER_VERSION):
         raise ValueError("Unsupported checkpoint version")
     _check_step(checkpoint["step"])
 
@@ -121,10 +132,16 @@ def load_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer
         apply_optimizer = optimizer._prepare_state(training["optimizer"])
     if restore_rng:
         rng_state = _decode_rng(training["rng_state"])
+    if loader is not None:
+        if "loader" not in checkpoint:
+            raise ValueError("This checkpoint contains no data loader state")
+        apply_loader = loader._prepare_state(checkpoint["loader"])
 
     apply_model()
     if optimizer is not None:
         apply_optimizer()
+    if loader is not None:
+        apply_loader()
     if restore_rng:
         random.setstate(rng_state)
     return checkpoint["step"]
