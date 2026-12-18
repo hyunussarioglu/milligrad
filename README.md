@@ -17,6 +17,7 @@ A **tensor-based autograd engine** with full support for **n-dimensional arrays*
 - **Neural network modules** include Linear, Embedding, LayerNorm, Dropout, and Sequential
 - **Transformers** support multi-head self-attention, cross-attention, and causal masking
 - **Training and evaluation** with `model.train()` and `model.eval()` for nested models
+- **JSON checkpoints** for loading weights or resuming training with Adam or momentum SGD
 - **Educational Design**: Clean, well-commented code optimized for learning
 
 ## Architecture
@@ -28,6 +29,8 @@ Milligrad is inspired by the design principles from:
 ```
 milligrad/
 ├── __init__.py        # Package initialization and exports
+├── _state.py          # Validation for tensor snapshots
+├── checkpoint.py      # Save and restore training checkpoints
 ├── engine.py          # Core Tensor class with autograd and utilities
 ├── grad_mode.py       # Gradient recording contexts
 ├── graph.py           # Graphviz DOT export
@@ -186,7 +189,7 @@ python -m examples.char_lm
 ```
 
 ```text
-Training loss fell from 1.7099 to 0.1846
+Training loss 1.7099 -> 0.1846
 'one ' -> 'one two one two'
 'two ' -> 'two one two one'
 ```
@@ -194,6 +197,71 @@ Training loss fell from 1.7099 to 0.1846
 Both prompts end in a space. The model uses the preceding characters to
 choose a different next letter for each prompt. This demonstrates learning
 a repeating pattern on the training data.
+
+### Save weights and resume training
+
+Run the character example in three separate Python processes. The first run
+saves after six steps. The second restores the model and Adam, trains for six
+more steps, and updates the same file. The third generates text from the saved
+weights without training.
+
+```bash
+python -m examples.char_lm --steps 6 --save char.json
+python -m examples.char_lm --resume char.json --steps 6 --save char.json
+python -m examples.char_lm --load char.json
+```
+
+For an in-memory snapshot, call `model.state_dict()`. Each named parameter
+has a shape and a flat list of values. These are independent copies in logical
+order, even for slices. `model.named_parameters()` yields the live tensors
+under those same names. Shared parameters appear once, under their first
+name. In custom modules, include any standalone trainable tensors in
+`parameters()` alongside the parameters of child modules.
+
+```pycon
+>>> import milligrad as mg
+>>> model = mg.Sequential(mg.Linear(2, 3), mg.ReLU(), mg.Linear(3, 1))
+>>> weights = model.state_dict()
+>>> list(weights)
+['0.w', '0.b', '2.w', '2.b']
+>>> weights['0.w']['shape']
+[2, 3]
+>>> model.load_state_dict(weights)
+
+```
+
+For a file you can use across sessions, call `save_checkpoint` after an
+optimizer step. Recreate the same architecture and optimizer type, including
+the parameter order, before loading. The return value is the completed step
+count you supplied when saving.
+
+```python
+import milligrad as mg
+
+model = mg.Linear(2, 1)
+optimizer = mg.Adam(model.parameters(), lr=0.01)
+loss = (model(mg.Tensor([[1, 2]])) ** 2).sum()
+loss.backward(retain_graph=False)
+optimizer.step()
+mg.save_checkpoint("training.json", model, optimizer, step=1)
+
+restored = mg.Linear(2, 1)
+opt = mg.Adam(restored.parameters())
+completed = mg.load_checkpoint("training.json", restored, opt)
+assert completed == 1 and opt.lr == 0.01
+```
+
+- For inference, omit the optimizer when loading either kind of file. Use
+  `restored.eval()` and `mg.no_grad()` for prediction. To save just the
+  weights, use `mg.save_checkpoint("weights.json", model)`.
+- A training checkpoint includes the optimizer settings, buffers, Adam step
+  counter when applicable, and Python's global random state. This lets dropout
+  continue with the same draws. Pass `restore_rng=False` to keep your current
+  random state. Optimizers also support `state_dict()` and `load_state_dict()`.
+- Loading validates the requested state before changing live objects. It
+  updates parameters in place, clears old gradients, and keeps the current
+  training mode. Checkpoints omit the computation graph, model code and data
+  iterator. Resume with the same model settings and the next batch of data.
 
 ## Key Differences from Micrograd
 

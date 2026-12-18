@@ -12,6 +12,7 @@ from milligrad.nn import (
 )
 from milligrad.optim import Optimizer, SGD, Adam
 from milligrad.losses import MSELoss, CrossEntropyLoss
+from milligrad.checkpoint import save_checkpoint, load_checkpoint
 
 __version__ = "0.1.0"
 __author__ = "Hasan Yunus Sarıoğlu"
@@ -24,4 +25,5 @@ __all__ = [
     'scaled_dot_product_attention', 'MultiHeadAttention', 'TransformerEncoderBlock',
     'Optimizer', 'SGD', 'Adam',
     'MSELoss', 'CrossEntropyLoss',
+    'save_checkpoint', 'load_checkpoint',
 ]

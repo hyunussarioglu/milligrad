@@ -1,10 +1,11 @@
 """Train a tiny causal Transformer and generate characters with python -m examples.char_lm."""
 
+import argparse
 import random
 
 from milligrad import (
     Adam, CrossEntropyLoss, Embedding, LayerNorm, Linear, Module, Tensor,
-    TransformerEncoderBlock, no_grad,
+    TransformerEncoderBlock, load_checkpoint, no_grad, save_checkpoint,
 )
 
 
@@ -51,11 +52,13 @@ def loss_for(model, x, y):
     return CrossEntropyLoss()(logits, y.reshape((y.size,)))
 
 
-def train(steps=12):
+def train(steps=12, *, resume=None, save=None):
+    """Run the requested number of additional steps, optionally from a checkpoint."""
     random.seed(42)
     x, y = training_batch()
     model = CharLM()
     optimizer = Adam(model.parameters(), lr=0.07)
+    start = load_checkpoint(resume, model, optimizer) if resume is not None else 0
     model.eval()
     with no_grad():
         initial = loss_for(model, x, y).item()
@@ -66,6 +69,9 @@ def train(steps=12):
         loss = loss_for(model, x, y)
         loss.backward(retain_graph=False)
         optimizer.step()
+
+    if save is not None:
+        save_checkpoint(save, model, optimizer, step=start + steps)
 
     model.eval()
     with no_grad():
@@ -87,8 +93,24 @@ def generate(model, prompt, new_chars):
 
 
 def main():
-    model, initial, final = train()
-    print(f"Training loss fell from {initial:.4f} to {final:.4f}")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--steps", type=int, help="Additional training steps (default 12)")
+    parser.add_argument("--save", metavar="PATH", help="Save a training checkpoint after the last step")
+    parser.add_argument("--resume", metavar="PATH", help="Continue training from a checkpoint")
+    parser.add_argument("--load", metavar="PATH", help="Load weights and generate text without training")
+    args = parser.parse_args()
+
+    if args.load is not None:
+        if args.resume is not None or args.save is not None or args.steps is not None:
+            parser.error("--load is for generation only")
+        model = CharLM()
+        load_checkpoint(args.load, model)
+    else:
+        steps = 12 if args.steps is None else args.steps
+        if steps < 0:
+            parser.error("--steps must be nonnegative")
+        model, initial, final = train(steps, resume=args.resume, save=args.save)
+        print(f"Training loss {initial:.4f} -> {final:.4f}")
     for prompt in ("one ", "two "):
         print(f"{prompt!r} -> {generate(model, prompt, 11)!r}")
 

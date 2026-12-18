@@ -1,0 +1,130 @@
+"""Versioned JSON checkpoints for inference and resuming training between steps."""
+
+import json
+import os
+from pathlib import Path
+import random
+import tempfile
+
+from milligrad._state import finite_number, require_keys
+from milligrad.nn import Module
+from milligrad.optim import Optimizer
+
+
+_VERSION = 1
+
+
+def _check_step(step: int) -> None:
+    if type(step) is not int or step < 0:
+        raise ValueError("Checkpoint step must be a nonnegative integer")
+
+
+def _parameter_names(model: Module, optimizer: Optimizer) -> list[str]:
+    """Identify optimizer slots across processes, including same-shaped parameters."""
+    names = {id(p): name for name, p in model.named_parameters()}
+    try:
+        return [names[id(p)] for p in optimizer.params]
+    except KeyError:
+        raise ValueError("Optimizer contains a parameter outside the model") from None
+
+
+def _decode_rng(state) -> tuple:
+    """Rebuild Python's RNG tuples and validate on a private generator first."""
+    if not isinstance(state, list) or len(state) != 3:
+        raise ValueError("Invalid random state")
+    version, words, gaussian = state
+    if (type(version) is not int or version != random.Random.VERSION
+            or not isinstance(words, list) or any(type(n) is not int for n in words)):
+        raise ValueError("Invalid random state")
+    if gaussian is not None:
+        gaussian = finite_number(gaussian, "cached random Gaussian")
+    decoded = (version, tuple(words), gaussian)
+    probe = random.Random(0)
+    try:
+        probe.setstate(decoded)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError("Invalid random state") from exc
+    if probe.getstate() != decoded:
+        raise ValueError("Invalid random state")
+    return decoded
+
+
+def save_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer | None = None,
+                    *, step: int = 0) -> None:
+    """Save parameters and the completed step count, optionally including training state.
+
+    Pass an optimizer to include its buffers, hyperparameters and Python's
+    random state. A failed write leaves any previous checkpoint in place.
+    """
+    _check_step(step)
+    training = None
+    if optimizer is not None:
+        training = {
+            "parameters": _parameter_names(model, optimizer),
+            "optimizer": optimizer.state_dict(),
+            "rng_state": random.getstate(),
+        }
+    checkpoint = {"version": _VERSION, "step": step, "model": model.state_dict(), "training": training}
+
+    # A temporary file in the same directory lets us replace the target atomically.
+    path = Path(path)
+    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    try:
+        with tmp:
+            json.dump(checkpoint, tmp, allow_nan=False)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def _unique_keys(pairs):
+    """Reject ambiguous records instead of silently taking the last value."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate checkpoint key {key!r}")
+        result[key] = value
+    return result
+
+
+def load_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer | None = None,
+                    *, restore_rng: bool | None = None) -> int:
+    """Load into an existing model and return the saved step count.
+
+    Pass a matching optimizer to resume training. By default, only resuming
+    training restores Python's global random state. The model keeps its
+    training/evaluation mode. No gradients or computation graphs are loaded.
+    """
+    if restore_rng is None:
+        restore_rng = optimizer is not None
+    if not isinstance(restore_rng, bool):
+        raise TypeError("restore_rng must be a boolean or None")
+    with open(path, encoding="utf-8") as file:
+        checkpoint = json.load(file, object_pairs_hook=_unique_keys)
+    require_keys(checkpoint, ("version", "step", "model", "training"), "checkpoint")
+    if type(checkpoint["version"]) is not int or checkpoint["version"] != _VERSION:
+        raise ValueError("Unsupported checkpoint version")
+    _check_step(checkpoint["step"])
+
+    # Stage every requested change before writing to any live tensor or the RNG.
+    apply_model = model._prepare_state(checkpoint["model"])
+    training = checkpoint["training"]
+    if training is not None:
+        require_keys(training, ("parameters", "optimizer", "rng_state"), "training state")
+    elif optimizer is not None or restore_rng:
+        raise ValueError("This checkpoint contains no training state")
+    if optimizer is not None:
+        if training["parameters"] != _parameter_names(model, optimizer):
+            raise ValueError("Optimizer parameter names or order do not match the checkpoint")
+        apply_optimizer = optimizer._prepare_state(training["optimizer"])
+    if restore_rng:
+        rng_state = _decode_rng(training["rng_state"])
+
+    apply_model()
+    if optimizer is not None:
+        apply_optimizer()
+    if restore_rng:
+        random.setstate(rng_state)
+    return checkpoint["step"]

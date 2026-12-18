@@ -12,8 +12,11 @@ Provides high-level components for building neural networks:
 
 import math
 import random
-from typing import Any, Iterable, List
+from collections import Counter
+from itertools import product
+from typing import Any, Callable, Iterable, List
 
+from milligrad._state import pack_tensor, require_keys, unpack_tensor
 from milligrad.engine import Tensor
 
 
@@ -53,7 +56,75 @@ class Module:
     def parameters(self) -> List[Tensor]:
         """Collect child parameters, counting shared tensors only once."""
         return _unique_parameters(p for child in self.children() for p in child.parameters())
-    
+
+    def named_parameters(self) -> Iterable[tuple[str, Tensor]]:
+        """Yield each parameter once, using its first path through the model."""
+        paths, visited = {}, set()
+
+        def visit(layer, prefix):
+            if id(layer) in visited:
+                return
+            visited.add(id(layer))
+            fields = (enumerate(layer.layers) if isinstance(layer, Sequential)
+                      else getattr(layer, "__dict__", {}).items())
+            for key, value in fields:
+                path = f"{prefix}{key}"
+                if isinstance(value, Tensor):
+                    paths.setdefault(id(value), path)
+                elif hasattr(value, "parameters"):
+                    visit(value, path + ".")
+
+        # Only parameters() decides membership and order. Unnamed parameters
+        # supplied by custom layers get a stable index instead of a memory ID.
+        visit(self, "")
+        used = set()
+        for i, param in enumerate(_unique_parameters(self.parameters())):
+            name = paths.get(id(param), str(i))
+            if name in used:
+                raise ValueError(f"Duplicate parameter name {name!r}")
+            used.add(name)
+            yield name, param
+
+    def state_dict(self) -> dict:
+        """Snapshot parameter values as independent, JSON-compatible records."""
+        return {name: pack_tensor(p) for name, p in self.named_parameters()}
+
+    def _prepare_state(self, state: dict) -> Callable[[], None]:
+        """Validate now so a checkpoint can commit model and optimizer together."""
+        params = dict(self.named_parameters())
+        require_keys(state, params, "model state")
+        uses = Counter(p.storage for p in params.values())
+        dense, views = [], {}
+        for name, param in params.items():
+            source = unpack_tensor(state[name], param.shape, name)
+            if param.is_contiguous() and uses[param.storage] == 1:
+                dense.append((param, source))
+                continue
+
+            # Views can overlap. Every write to the same location must agree.
+            indices = product(*(range(n) for n in param.shape))
+            for i, index in enumerate(indices):
+                slot = (param.storage, param._get_physical_index(index))
+                value = source.storage[i]
+                if views.setdefault(slot, value) != value:
+                    raise ValueError(f"{name} conflicts with an overlapping parameter")
+
+        def commit():
+            for param, source in dense:
+                for i in range(source.size):
+                    param.storage[param.offset + i] = source.storage[i]
+            for (storage, i), value in views.items():
+                storage[i] = value
+            for param in params.values():
+                param.grad = None
+
+        return commit
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore a complete snapshot in place and clear stale gradients."""
+        apply = self._prepare_state(state)
+        apply()
+
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         """Allow module to be called like a function."""
         return self.forward(*args, **kwargs)
