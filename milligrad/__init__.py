@@ -8,6 +8,7 @@ from milligrad.graph import to_dot
 from milligrad.nn import (
     Module, Linear, Sequential, Embedding, LayerNorm, Dropout,
     ReLU, Tanh, Sigmoid, Softmax,
+    scaled_dot_product_attention, MultiHeadAttention, TransformerEncoderBlock,
 )
 from milligrad.optim import Optimizer, SGD, Adam
 from milligrad.losses import MSELoss, CrossEntropyLoss
@@ -20,6 +21,7 @@ __all__ = [
     'Tensor', 'is_grad_enabled', 'no_grad', 'to_dot',
     'Module', 'Linear', 'Sequential', 'Embedding', 'LayerNorm', 'Dropout',
     'ReLU', 'Tanh', 'Sigmoid', 'Softmax',
+    'scaled_dot_product_attention', 'MultiHeadAttention', 'TransformerEncoderBlock',
     'Optimizer', 'SGD', 'Adam',
     'MSELoss', 'CrossEntropyLoss',
 ]

@@ -15,6 +15,7 @@ A **tensor-based autograd engine** with full support for **n-dimensional arrays*
 - **Loss Functions**: MSE Loss and Cross-Entropy Loss with numerical stability
 - **Optimizers**: SGD with momentum and Adam optimizer
 - **Neural network modules** include Linear, Embedding, LayerNorm, Dropout, and Sequential
+- **Transformers** support multi-head self-attention, cross-attention, and causal masking
 - **Training and evaluation** with `model.train()` and `model.eval()` for nested models
 - **Educational Design**: Clean, well-commented code optimized for learning
 
@@ -37,6 +38,7 @@ examples/
 ├── autograd_graph.py  # Visualize the gradient of a shared bias
 ├── basic_usage.py     # Basic usage examples
 ├── broadcasting_edge_cases.py # Broadcasting demonstrations
+├── char_lm.py         # Train a causal Transformer to predict characters
 ├── next_token.py      # Learn the cycle of the four seasons
 └── notebook_tutorial.ipynb    # Interactive tutorial notebook
 tests/
@@ -131,6 +133,67 @@ after training and the probability assigned to each prediction.
 ```bash
 python -m examples.next_token
 ```
+
+### Attention and Transformers
+
+Attention divides each query by the square root of the key width, then takes
+its dot product with each key. Softmax turns these scores into weights for the values.
+With equal scores, each query receives the average of all visible values.
+Setting `causal=True` hides future keys, turning that average into a running mean.
+
+```pycon
+>>> import milligrad as mg
+>>> q = k = mg.Tensor.zeros((3, 2))
+>>> v = mg.Tensor([[2], [4], [12]])
+>>> mg.scaled_dot_product_attention(q, k, v).to_list()
+[[6.0], [6.0], [6.0]]
+>>> mg.scaled_dot_product_attention(q, k, v, causal=True).to_list()
+[[2.0], [3.0], [6.0]]
+
+```
+
+`MultiHeadAttention` learns separate query, key, and value projections.
+Each head attends independently. With `layer = mg.MultiHeadAttention(8, 2)`,
+call `layer(x)` for self-attention or
+`layer(query, key, value)` for cross-attention. The embedding width must be
+divisible by the number of heads. Inputs can be a single sequence
+`(time, embed_dim)` or a batch `(batch, time, embed_dim)`.
+
+`TransformerEncoderBlock` applies layer normalization before each of its
+two stages, self-attention and a feed-forward network with ReLU. Each stage
+adds its output back to its input, so you can stack blocks with `Sequential`.
+
+```pycon
+>>> block = mg.TransformerEncoderBlock(8, num_heads=2, ff_dim=16, causal=True)
+>>> tokens = mg.Tensor([[0, 1, 2], [2, 1, 0]])
+>>> x = mg.Embedding(3, 8)(tokens)
+>>> block(x).shape
+(2, 3, 8)
+
+```
+
+Both modules accept `dropout` and disable it in evaluation mode. The standalone
+function always applies its `dropout_p` argument, which defaults to zero.
+
+#### Train a tiny character model
+
+Run the [character example](examples/char_lm.py) from the repository root.
+It trains on `one two one` with learned token and position embeddings, a
+two-head causal block, and a three-character context window.
+
+```bash
+python -m examples.char_lm
+```
+
+```text
+Training loss fell from 1.7099 to 0.1846
+'one ' -> 'one two one two'
+'two ' -> 'two one two one'
+```
+
+Both prompts end in a space. The model uses the preceding characters to
+choose a different next letter for each prompt. This demonstrates learning
+a repeating pattern on the training data.
 
 ## Key Differences from Micrograd
 
@@ -315,7 +378,9 @@ python -m pytest tests/test_gradcheck.py -q
 ```
 
 PyTorch is optional. Install it with `python -m pip install torch` to run
-the PyTorch comparison tests and the demo below.
+the PyTorch comparison tests and the demo below. The [Transformer comparisons](tests/test_transformer_parity.py)
+use PyTorch 2.0 or later to check attention outputs, input gradients, and
+every parameter gradient in a causal encoder block.
 
 ## Demo: Milligrad vs PyTorch
 
@@ -342,6 +407,7 @@ The `examples/` directory contains runnable scripts and tutorials:
 - **`basic_usage.py`** - Essential operations: tensors, neural networks, training loops
 - **`autograd_graph.py`** prints the DOT graph for a sum of squares with a broadcast bias.
 - **`broadcasting_edge_cases.py`** - Broadcasting behavior and error cases
+- **`char_lm.py`** trains a tiny Transformer and generates text one character at a time.
 - **`next_token.py`** learns to predict the next season from the current one.
 - **`notebook_tutorial.ipynb`** - Interactive Jupyter notebook tutorial
 
