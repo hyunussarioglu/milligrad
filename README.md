@@ -17,6 +17,7 @@ A **tensor-based autograd engine** with full support for **n-dimensional arrays*
 - **Neural network modules** include Linear, Embedding, LayerNorm, Dropout, and Sequential
 - **Transformers** support multi-head self-attention, cross-attention, and causal masking
 - **Training and evaluation** with `model.train()` and `model.eval()` for nested models
+- **Mini-batches** with lazy datasets, reproducible shuffling, and training and validation splits
 - **JSON checkpoints** for loading weights or resuming training with Adam or momentum SGD
 - **Educational Design**: Clean, well-commented code optimized for learning
 
@@ -31,6 +32,7 @@ milligrad/
 ├── __init__.py        # Package initialization and exports
 ├── _state.py          # Validation for tensor snapshots
 ├── checkpoint.py      # Save and restore training checkpoints
+├── data.py            # Datasets, subsets, splits and mini-batches
 ├── engine.py          # Core Tensor class with autograd and utilities
 ├── grad_mode.py       # Gradient recording contexts
 ├── graph.py           # Graphviz DOT export
@@ -42,6 +44,7 @@ examples/
 ├── basic_usage.py     # Basic usage examples
 ├── broadcasting_edge_cases.py # Broadcasting demonstrations
 ├── char_lm.py         # Train a causal Transformer to predict characters
+├── iris.py            # Classify flowers using shuffled mini-batches
 ├── next_token.py      # Learn the cycle of the four seasons
 └── notebook_tutorial.ipynb    # Interactive tutorial notebook
 tests/
@@ -135,6 +138,51 @@ after training and the probability assigned to each prediction.
 
 ```bash
 python -m examples.next_token
+```
+
+### Train with mini-batches
+
+`TensorDataset` pairs tensors along their first dimension. Each sample is a
+tuple, even when the dataset contains just one tensor. `DataLoader` fetches
+samples on demand and stacks each field along a new batch dimension.
+
+```pycon
+>>> import milligrad as mg
+>>> x = mg.Tensor([[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]])
+>>> y = mg.Tensor([0, 1, 0, 1, 0])
+>>> data = mg.TensorDataset(x, y)
+>>> batches = mg.DataLoader(data, batch_size=2)
+>>> [(features.shape, labels.shape) for features, labels in batches]
+[((2, 2), (2,)), ((2, 2), (2,)), ((1, 2), (1,))]
+>>> train, valid = mg.random_split(data, [3, 2], seed=42)
+>>> len(train), len(valid)
+(3, 2)
+
+```
+
+`random_split` returns disjoint `Subset` objects without copying the samples.
+Supply one nonnegative count per split, adding up to the dataset size. To
+shuffle training batches, use `mg.DataLoader(train, batch_size=2, shuffle=True, seed=7)`.
+The same seed reproduces the sequence of epoch orders independently of dropout.
+
+- Each pass keeps the final short batch unless you set `drop_last=True`.
+  `len(loader)` counts batches in a full epoch.
+- A loader has one cursor. If you break early, iterating again continues with
+  the next batch. After the last batch, the next pass starts a new epoch.
+- For custom data, implement `__len__` and `__getitem__` on a `Dataset` subclass.
+  The loader batches tensors, numbers, and tuples of these. For other formats,
+  pass a `collate_fn` that combines a list of samples into one batch.
+  `Tensor.stack` keeps gradients connected to the input tensors.
+
+#### Classify Iris flowers
+
+The [Iris example](examples/iris.py) runs offline with the [bundled UCI dataset](examples/data/README.md).
+It fits feature scaling on just the 120 training flowers and measures accuracy
+on 30 held-out flowers. Each epoch has seven batches of 16 and one of eight.
+It weights each batch loss by its sample count when reporting the mean.
+
+```bash
+python -m examples.iris
 ```
 
 ### Attention and Transformers
@@ -231,24 +279,30 @@ name. In custom modules, include any standalone trainable tensors in
 ```
 
 For a file you can use across sessions, call `save_checkpoint` after an
-optimizer step. Recreate the same architecture and optimizer type, including
-the parameter order, before loading. The return value is the completed step
-count you supplied when saving.
+optimizer step. Pass `loader=` to save the next batch position, even midway
+through an epoch. Recreate the same architecture, optimizer type and parameter
+order before loading. The return value is the completed step count you supplied.
 
 ```python
 import milligrad as mg
 
-model = mg.Linear(2, 1)
+data = mg.TensorDataset(mg.Tensor([[1, 2], [2, 3], [3, 4]]), mg.Tensor([0, 1, 0]))
+batches = mg.DataLoader(data, batch_size=2, shuffle=True, seed=7)
+model = mg.Linear(2, 2)
 optimizer = mg.Adam(model.parameters(), lr=0.01)
-loss = (model(mg.Tensor([[1, 2]])) ** 2).sum()
+x, y = next(iter(batches))
+loss = mg.CrossEntropyLoss()(model(x), y)
 loss.backward(retain_graph=False)
 optimizer.step()
-mg.save_checkpoint("training.json", model, optimizer, step=1)
+mg.save_checkpoint("training.json", model, optimizer, step=1, loader=batches)
 
-restored = mg.Linear(2, 1)
+restored = mg.Linear(2, 2)
 opt = mg.Adam(restored.parameters())
-completed = mg.load_checkpoint("training.json", restored, opt)
+remaining = mg.DataLoader(data, batch_size=2, shuffle=True)
+completed = mg.load_checkpoint("training.json", restored, opt, loader=remaining)
 assert completed == 1 and opt.lr == 0.01
+x, y = next(iter(remaining))
+assert x.shape == (1, 2)  # The final sample in the saved epoch
 ```
 
 - For inference, omit the optimizer when loading either kind of file. Use
@@ -258,10 +312,14 @@ assert completed == 1 and opt.lr == 0.01
   counter when applicable, and Python's global random state. This lets dropout
   continue with the same draws. Pass `restore_rng=False` to keep your current
   random state. Optimizers also support `state_dict()` and `load_state_dict()`.
+- Loader state contains the shuffle seed, epoch, next batch and batching
+  settings. Recreate the same dataset, sample order, split and collation
+  function. Milligrad checks dataset length and batching options, but the
+  checkpoint contains no samples. You can also use `loader.state_dict()`
+  and `loader.load_state_dict()` independently.
 - Loading validates the requested state before changing live objects. It
   updates parameters in place, clears old gradients, and keeps the current
-  training mode. Checkpoints omit the computation graph, model code and data
-  iterator. Resume with the same model settings and the next batch of data.
+  training mode. Checkpoints omit the computation graph and model code.
 
 ## Key Differences from Micrograd
 
@@ -476,6 +534,7 @@ The `examples/` directory contains runnable scripts and tutorials:
 - **`autograd_graph.py`** prints the DOT graph for a sum of squares with a broadcast bias.
 - **`broadcasting_edge_cases.py`** - Broadcasting behavior and error cases
 - **`char_lm.py`** trains a tiny Transformer and generates text one character at a time.
+- **`iris.py`** trains on shuffled mini-batches and reports validation loss and accuracy.
 - **`next_token.py`** learns to predict the next season from the current one.
 - **`notebook_tutorial.ipynb`** - Interactive Jupyter notebook tutorial
 
@@ -514,4 +573,5 @@ python examples/basic_usage.py
 
 ## License
 
-MIT License - feel free to use for educational purposes.
+Milligrad code is available under the MIT License. The [Iris dataset](examples/data/README.md)
+is distributed under CC BY 4.0.
