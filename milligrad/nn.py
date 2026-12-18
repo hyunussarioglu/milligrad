@@ -6,6 +6,7 @@ Provides high-level components for building neural networks:
 - Linear: Fully connected layer
 - Sequential: Container for stacking layers
 - Embedding, LayerNorm and Dropout for sequence models
+- MultiHeadAttention and TransformerEncoderBlock for processing token sequences
 - Activation layers: ReLU, Tanh, Sigmoid, Softmax
 """
 
@@ -263,3 +264,116 @@ class Softmax(Module):
 
     def forward(self, x: Tensor) -> Tensor:
         return x.softmax(axis=self.dim)
+
+
+def scaled_dot_product_attention(query: Tensor, key: Tensor, value: Tensor, *,
+                                 causal: bool = False, dropout_p: float = 0.0) -> Tensor:
+    """Mix values according to the similarity between queries and keys.
+
+    Inputs have shapes (..., L, D), (..., S, D) and (..., S, V). Leading
+    dimensions broadcast and the result has shape (..., L, V). In causal
+    mode, query i can only see keys j <= i, even when L and S differ.
+    This function always applies the given dropout probability to the
+    attention weights. Use zero for evaluation.
+    """
+    return _attention(query, key, value, causal, Dropout(dropout_p))
+
+
+def _attention(query: Tensor, key: Tensor, value: Tensor, causal: bool, dropout: Dropout) -> Tensor:
+    if not isinstance(causal, bool):
+        raise TypeError("causal must be a boolean")
+    if min(query.ndim, key.ndim, value.ndim) < 2:
+        raise ValueError("Attention inputs must have sequence and feature dimensions")
+    depth = query.shape[-1]
+    if depth == 0 or key.shape[-1] != depth:
+        raise ValueError("Query and key must have the same positive feature dimension")
+    if key.shape[-2] != value.shape[-2]:
+        raise ValueError("Key and value must have the same sequence length")
+
+    # Scale first so the unscaled dot product cannot overflow before division.
+    scores = (query / math.sqrt(depth)) @ key.transpose(-2, -1)
+    if causal:
+        # One mask broadcasts over all batches and heads. Masking before
+        # softmax gives future tokens exactly zero probability and gradient.
+        rows, cols = scores.shape[-2:]
+        mask = [0.0 if j <= i else -math.inf for i in range(rows) for j in range(cols)]
+        scores = scores + Tensor(mask, (rows, cols))
+    weights = scores.softmax(axis=-1)
+    return dropout(weights) @ value
+
+
+class MultiHeadAttention(Module):
+    """Batch-first attention with independent query, key and value projections.
+
+    Call layer(x) for self-attention or layer(query, key, value) for
+    cross-attention. Inputs have shape (batch, time, embed_dim) or
+    (time, embed_dim). The result has the same shape as the query.
+    """
+
+    def __init__(self, embed_dim: int, num_heads: int, dropout: float = 0.0, *,
+                 causal: bool = False) -> None:
+        super().__init__()
+        if any(type(n) is not int or n <= 0 for n in (embed_dim, num_heads)):
+            raise ValueError("embed_dim and num_heads must be positive integers")
+        if embed_dim % num_heads:
+            raise ValueError("embed_dim must be divisible by num_heads")
+        if not isinstance(causal, bool):
+            raise TypeError("causal must be a boolean")
+        self.embed_dim = embed_dim
+        self.num_heads = num_heads
+        self.head_dim = embed_dim // num_heads
+        self.causal = causal
+        self.dropout = Dropout(dropout)
+        self.q_proj = Linear(embed_dim, embed_dim)
+        self.k_proj = Linear(embed_dim, embed_dim)
+        self.v_proj = Linear(embed_dim, embed_dim)
+        self.out_proj = Linear(embed_dim, embed_dim)
+
+    def _split_heads(self, x: Tensor) -> Tensor:
+        # (..., time, channels) -> (..., heads, time, head_dim)
+        shape = x.shape[:-1] + (self.num_heads, self.head_dim)
+        return x.reshape(shape).transpose(-3, -2)
+
+    def forward(self, query: Tensor, key: Tensor | None = None, value: Tensor | None = None) -> Tensor:
+        if key is None and value is None:
+            key = value = query
+        elif key is None or value is None:
+            raise ValueError("Provide both key and value for cross-attention")
+        for x in (query, key, value):
+            if x.ndim not in (2, 3) or x.shape[-1] != self.embed_dim:
+                raise ValueError(f"Expected (time, {self.embed_dim}) or (batch, time, {self.embed_dim})")
+            if x.shape[:-2] != query.shape[:-2]:
+                raise ValueError("Query, key and value must have matching batch dimensions")
+
+        q = self._split_heads(self.q_proj(query))
+        k = self._split_heads(self.k_proj(key))
+        v = self._split_heads(self.v_proj(value))
+        heads = _attention(q, k, v, self.causal, self.dropout)
+        merged = heads.transpose(-3, -2).reshape(query.shape)
+        return self.out_proj(merged)
+
+
+class TransformerEncoderBlock(Module):
+    """Pre-norm self-attention and a ReLU feed-forward network, each with a residual.
+
+    The hidden width defaults to four times embed_dim. Set causal=True
+    for autoregressive prediction. Input and output shapes are identical.
+    """
+
+    def __init__(self, embed_dim: int, num_heads: int, ff_dim: int | None = None,
+                 dropout: float = 0.0, *, causal: bool = False) -> None:
+        super().__init__()
+        if ff_dim is not None and (type(ff_dim) is not int or ff_dim <= 0):
+            raise ValueError("ff_dim must be a positive integer")
+        self.attn = MultiHeadAttention(embed_dim, num_heads, dropout, causal=causal)
+        self.norm1 = LayerNorm(embed_dim)
+        self.norm2 = LayerNorm(embed_dim)
+        hidden = 4 * embed_dim if ff_dim is None else ff_dim
+        self.linear1 = Linear(embed_dim, hidden)
+        self.linear2 = Linear(hidden, embed_dim)
+        self.dropout = Dropout(dropout)
+
+    def forward(self, x: Tensor) -> Tensor:
+        x = x + self.dropout(self.attn(self.norm1(x)))
+        hidden = self.linear1(self.norm2(x)).relu()
+        return x + self.dropout(self.linear2(self.dropout(hidden)))

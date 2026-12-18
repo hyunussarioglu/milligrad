@@ -1,11 +1,15 @@
 """Check backward rules against numerical derivatives of the forward pass."""
 
 import math
+import random
 from itertools import product
 
 import pytest
 
-from milligrad import CrossEntropyLoss, Embedding, LayerNorm, Tensor
+from milligrad import (
+    CrossEntropyLoss, Embedding, LayerNorm, Tensor,
+    TransformerEncoderBlock, scaled_dot_product_attention,
+)
 
 
 def gradcheck(fn, *inputs, eps=1e-5, atol=1e-7, rtol=1e-5):
@@ -69,6 +73,25 @@ def test_softmax_across_rows():
     x = Tensor([[0.5, 2], [-1, 1.5], [3, 0]])
     weights = Tensor([[1, -2], [3, 4], [-0.8, 0.7]])
     gradcheck(lambda x: (x.softmax(axis=0) * weights).sum(), x)
+
+
+def test_causal_attention_inputs():
+    q = Tensor([[0.3, -0.6], [0.8, 0.5], [-1, 0.2]])
+    k = Tensor([[0.7, 0.2], [-0.3, 0.9], [0.2, -0.4]])
+    v = Tensor([[0.4, -0.5], [-1, 0.6], [0.3, 0.7]])
+
+    def loss(q, k, v):
+        return (scaled_dot_product_attention(q, k, v, causal=True) ** 2).mean()
+
+    gradcheck(loss, q, k, v)
+
+
+def test_two_head_encoder_input(monkeypatch):
+    # Fix the projections away from ReLU kinks without changing the global RNG state.
+    monkeypatch.setattr(random, "uniform", random.Random(10).uniform)
+    block = TransformerEncoderBlock(embed_dim=4, num_heads=2, ff_dim=3)
+    x = Tensor([[[0.2, -0.7, 1.1, 0.4], [-0.5, 1.4, 0.3, -0.8]]])
+    gradcheck(lambda x: (block(x) ** 2).mean(), x)
 
 
 def test_layer_norm_across_trailing_dimensions():
