@@ -11,10 +11,11 @@ A **tensor-based autograd engine** with full support for **n-dimensional arrays*
 - **Contiguity Handling**: Safe reshape with automatic contiguous copies for non-contiguous tensors
 - **Gradient control** with `requires_grad`, `no_grad()`, and `Tensor.detach()`
 - **Graph visualization** with `to_dot()` for inspecting operations, shapes, and gradients
-- **Activation Functions**: ReLU, Tanh, Sigmoid
+- **Activation functions** include ReLU, Tanh, Sigmoid, and numerically stable Softmax
 - **Loss Functions**: MSE Loss and Cross-Entropy Loss with numerical stability
 - **Optimizers**: SGD with momentum and Adam optimizer
-- **Neural Network Modules**: Linear layers, Sequential containers, activation layers
+- **Neural network modules** include Linear, Embedding, LayerNorm, Dropout, and Sequential
+- **Training and evaluation** with `model.train()` and `model.eval()` for nested models
 - **Educational Design**: Clean, well-commented code optimized for learning
 
 ## Architecture
@@ -36,6 +37,7 @@ examples/
 ├── autograd_graph.py  # Visualize the gradient of a shared bias
 ├── basic_usage.py     # Basic usage examples
 ├── broadcasting_edge_cases.py # Broadcasting demonstrations
+├── next_token.py      # Learn the cycle of the four seasons
 └── notebook_tutorial.ipynb    # Interactive tutorial notebook
 tests/
 └── test_milligrad.py  # Comprehensive test suite
@@ -74,39 +76,60 @@ print(a.grad)  # Gradient of loss w.r.t. a
 
 ### Building a Neural Network
 
-```python
-from milligrad.engine import Tensor
-from milligrad.nn import Sequential, Linear, Tanh
-from milligrad.optim import Adam
-from milligrad.losses import CrossEntropyLoss
+Predict the next season from the current one. The IDs 0 through 3 stand for
+spring, summer, autumn, and winter. Each ID selects an eight-element vector.
+The model normalizes that vector and produces four scores, one per season.
 
-# Define x and y here
+```pycon
+>>> import random
+>>> import milligrad as mg
+>>> random.seed(42)
+>>> current = mg.Tensor([0, 1, 2, 3])
+>>> following = mg.Tensor([1, 2, 3, 0])
+>>> model = mg.Sequential(
+...     mg.Embedding(4, 8), mg.LayerNorm(8), mg.Dropout(0.2), mg.Linear(8, 4)
+... )
+>>> optimizer = mg.Adam(model.parameters(), lr=0.04)
+>>> criterion = mg.CrossEntropyLoss()
+>>> for step in range(20):
+...     optimizer.zero_grad()
+...     loss = criterion(model(current), following)
+...     loss.backward(retain_graph=False)
+...     optimizer.step()
 
-# Define model
-model = Sequential(
-    Linear(10, 64),
-    Tanh(),
-    Linear(64, 32),
-    Tanh(),
-    Linear(32, 2)
-)
+```
 
-# Create optimizer and loss
-optimizer = Adam(model.parameters(), lr=0.001)
-criterion = CrossEntropyLoss()
+Pass raw scores to `CrossEntropyLoss`, which handles normalization internally.
+For predictions, use `Softmax(dim=-1)` or `logits.softmax(axis=-1)` to convert
+the scores into probabilities.
 
-# Training loop
-for epoch in range(100):
-    # Forward pass
-    output = model(x)
-    loss = criterion(output, y)
-    
-    # Backward pass
-    optimizer.zero_grad()
-    loss.backward(retain_graph=False)
-    optimizer.step()
-    
-    print(f"Epoch {epoch}, Loss: {loss.item():.4f}")
+```pycon
+>>> model.eval().training
+False
+>>> with mg.no_grad():
+...     probabilities = mg.Softmax()(model(current))
+>>> [row.index(max(row)) for row in probabilities.to_list()]
+[1, 2, 3, 0]
+
+```
+
+Modules start in training mode. During training, `Dropout(p)` independently
+zeros each element with probability `p` and scales survivors by `1 / (1 - p)`.
+With `p=1`, all elements become zero. Calling `model.eval()` disables dropout
+throughout the model and leaves gradient recording unchanged. Use `no_grad()`
+to pause recording. Call `model.train()` to resume training.
+
+`Embedding` adds a final dimension to the input shape. Repeated IDs accumulate
+gradients in the same row. An optional `padding_idx` selects a row that starts
+at zero and receives no lookup gradients. `LayerNorm` accepts a size or tuple
+of trailing dimensions and uses a positive `eps` (default `1e-5`) to handle
+constant inputs.
+
+Run the [full example](examples/next_token.py) to see the loss before and
+after training and the probability assigned to each prediction.
+
+```bash
+python -m examples.next_token
 ```
 
 ## Key Differences from Micrograd
@@ -292,7 +315,7 @@ python -m pytest tests/test_gradcheck.py -q
 ```
 
 PyTorch is optional. Install it with `python -m pip install torch` to run
-the PyTorch comparison test and the demo below.
+the PyTorch comparison tests and the demo below.
 
 ## Demo: Milligrad vs PyTorch
 
@@ -319,6 +342,7 @@ The `examples/` directory contains runnable scripts and tutorials:
 - **`basic_usage.py`** - Essential operations: tensors, neural networks, training loops
 - **`autograd_graph.py`** prints the DOT graph for a sum of squares with a broadcast bias.
 - **`broadcasting_edge_cases.py`** - Broadcasting behavior and error cases
+- **`next_token.py`** learns to predict the next season from the current one.
 - **`notebook_tutorial.ipynb`** - Interactive Jupyter notebook tutorial
 
 Run any example with:

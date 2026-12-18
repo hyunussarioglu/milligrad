@@ -734,6 +734,29 @@ class Tensor:
         return out._record('Sigmoid', (self,), _backward, save=(out,))
 
 
+    def softmax(self, axis: int = -1) -> 'Tensor':
+        """Normalize logits along one axis, subtracting the maximum for stability."""
+        axis = operator.index(axis)
+        rank = max(1, self.ndim)
+        if not -rank <= axis < rank:
+            raise ValueError(f"Softmax axis {axis} is out of range for shape {self.shape}")
+        # A scalar represents a single class.
+        axes = (axis % rank,) if self.ndim else ()
+        with no_grad():
+            shifted = self - self.max(axis=axes, keepdim=True)
+            exp = shifted.exp()
+            out = exp / exp.sum(axis=axes, keepdim=True)
+
+        def _backward(out):
+            if not self.requires_grad: return
+            if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            # Multiply by the softmax Jacobian without building a class-by-class matrix.
+            dot = (out.grad * out).sum(axis=axes, keepdim=True)
+            self.grad += out * (out.grad - dot)
+
+        return out._record('Softmax', (self,), _backward, save=(out,))
+
+
     @no_grad()
     def backward(self, *, retain_graph: bool = True) -> None:
         """
