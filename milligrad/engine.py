@@ -45,7 +45,7 @@ def broadcast_shapes(s1: Tuple[int, ...], s2: Tuple[int, ...]) -> Tuple[int, ...
     Rules:
     1. If shapes have different lengths, prepend 1s to the shorter shape
     2. For each dimension, they must match or one must be 1
-    3. Output dimension is the maximum (or 1 if one is 1)
+    3. A size of 1 takes the other dimension's size, including 0
     
     References: https://numpy.org/doc/stable/user/basics.broadcasting.html
     """
@@ -78,7 +78,7 @@ def unbroadcast(grad: 'Tensor', target_shape: Tuple[int, ...]) -> 'Tensor':
     # Sum over dimensions that were broadcasted (size 1 in target)
     axes_to_sum = []
     for i, (g_dim, t_dim) in enumerate(zip(grad.shape, target_shape)):
-        if t_dim == 1 and g_dim > 1: axes_to_sum.append(i)
+        if t_dim == 1 and g_dim != 1: axes_to_sum.append(i)
     for axis in reversed(axes_to_sum):
         grad = grad.sum(axis=axis, keepdim=True)
     if grad.shape != target_shape:
@@ -732,6 +732,29 @@ class Tensor:
             self.grad += grad_local * out.grad
 
         return out._record('Sigmoid', (self,), _backward, save=(out,))
+
+
+    def softmax(self, axis: int = -1) -> 'Tensor':
+        """Normalize logits along one axis, subtracting the maximum for stability."""
+        axis = operator.index(axis)
+        rank = max(1, self.ndim)
+        if not -rank <= axis < rank:
+            raise ValueError(f"Softmax axis {axis} is out of range for shape {self.shape}")
+        # A scalar represents a single class.
+        axes = (axis % rank,) if self.ndim else ()
+        with no_grad():
+            shifted = self - self.max(axis=axes, keepdim=True)
+            exp = shifted.exp()
+            out = exp / exp.sum(axis=axes, keepdim=True)
+
+        def _backward(out):
+            if not self.requires_grad: return
+            if self.grad is None: self.grad = Tensor.zeros(self.shape)
+            # Multiply by the softmax Jacobian without building a class-by-class matrix.
+            dot = (out.grad * out).sum(axis=axes, keepdim=True)
+            self.grad += out * (out.grad - dot)
+
+        return out._record('Softmax', (self,), _backward, save=(out,))
 
 
     @no_grad()

@@ -56,6 +56,14 @@ def test_zero_power_is_constant_even_at_zero():
     assert x.grad.to_list() == [0, 0, 0]
 
 
+def test_broadcast_over_empty_batch_gives_zero_gradient():
+    row = Tensor([[1, 2]], requires_grad=True)
+    empty_batch = Tensor.zeros((0, 2))
+    (row * empty_batch).sum().backward()
+    assert row.grad.shape == row.shape
+    assert row.grad.to_list() == [[0, 0]]
+
+
 def test_repeated_backward_accumulates_only_at_leaves():
     x = Tensor(2.0, requires_grad=True)
     square = x * x

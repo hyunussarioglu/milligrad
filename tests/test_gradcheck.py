@@ -5,7 +5,7 @@ from itertools import product
 
 import pytest
 
-from milligrad import CrossEntropyLoss, Tensor
+from milligrad import CrossEntropyLoss, Embedding, LayerNorm, Tensor
 
 
 def gradcheck(fn, *inputs, eps=1e-5, atol=1e-7, rtol=1e-5):
@@ -63,6 +63,30 @@ def test_multi_axis_reduction(reduce):
     # Each reduction group has a unique maximum, away from any tie.
     x = Tensor([[[1, -3], [2, 4]], [[5, 0], [-1, 3]]])
     gradcheck(lambda x: (reduce(x, axis=(0, -1)) ** 2).sum(), x)
+
+
+def test_softmax_across_rows():
+    x = Tensor([[0.5, 2], [-1, 1.5], [3, 0]])
+    weights = Tensor([[1, -2], [3, 4], [-0.8, 0.7]])
+    gradcheck(lambda x: (x.softmax(axis=0) * weights).sum(), x)
+
+
+def test_layer_norm_across_trailing_dimensions():
+    layer = LayerNorm((2, 2), elementwise_affine=False)
+    x = Tensor([[[1, -3], [2, 4]], [[5, 0], [-1, 3]]])
+    weights = Tensor([[1, -2], [3, 4]])
+    gradcheck(lambda x: (layer(x) * weights).sum(), x)
+
+
+def test_repeated_embedding_lookup():
+    layer = Embedding(3, 2)
+    ids = Tensor([2, 0, 2])
+
+    def loss(weight):
+        layer.weight = weight
+        return (layer(ids) ** 2).sum()
+
+    gradcheck(loss, Tensor([[1, 0.2], [-1, 0.5], [3, -2]]))
 
 
 def test_classifier_loss():

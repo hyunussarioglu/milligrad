@@ -5,7 +5,10 @@ Milligrad package initialization.
 from milligrad.engine import Tensor
 from milligrad.grad_mode import is_grad_enabled, no_grad
 from milligrad.graph import to_dot
-from milligrad.nn import Module, Linear, Sequential, ReLU, Tanh, Sigmoid
+from milligrad.nn import (
+    Module, Linear, Sequential, Embedding, LayerNorm, Dropout,
+    ReLU, Tanh, Sigmoid, Softmax,
+)
 from milligrad.optim import Optimizer, SGD, Adam
 from milligrad.losses import MSELoss, CrossEntropyLoss
 
@@ -15,7 +18,8 @@ __description__ = "A tiny tensor-based autograd engine with a small PyTorch-like
 
 __all__ = [
     'Tensor', 'is_grad_enabled', 'no_grad', 'to_dot',
-    'Module', 'Linear', 'Sequential', 'ReLU', 'Tanh', 'Sigmoid',
+    'Module', 'Linear', 'Sequential', 'Embedding', 'LayerNorm', 'Dropout',
+    'ReLU', 'Tanh', 'Sigmoid', 'Softmax',
     'Optimizer', 'SGD', 'Adam',
     'MSELoss', 'CrossEntropyLoss',
 ]
