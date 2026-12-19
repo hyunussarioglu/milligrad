@@ -12,6 +12,7 @@ from milligrad.nn import (
 )
 from milligrad.optim import Optimizer, SGD, Adam
 from milligrad.losses import MSELoss, CrossEntropyLoss
+from milligrad.data import Dataset, TensorDataset, Subset, random_split, DataLoader
 from milligrad.checkpoint import save_checkpoint, load_checkpoint
 
 __version__ = "0.1.0"
@@ -25,5 +26,6 @@ __all__ = [
     'scaled_dot_product_attention', 'MultiHeadAttention', 'TransformerEncoderBlock',
     'Optimizer', 'SGD', 'Adam',
     'MSELoss', 'CrossEntropyLoss',
+    'Dataset', 'TensorDataset', 'Subset', 'random_split', 'DataLoader',
     'save_checkpoint', 'load_checkpoint',
 ]

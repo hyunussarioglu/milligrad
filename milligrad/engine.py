@@ -12,7 +12,7 @@ import random
 from itertools import product
 from functools import reduce
 import operator
-from typing import Any, Tuple, Optional, Callable, List, Union
+from typing import Any, Tuple, Optional, Callable, Iterable, List, Union
 
 from milligrad.grad_mode import is_grad_enabled, no_grad
 
@@ -293,6 +293,31 @@ class Tensor:
         """Create tensor with uniform distribution."""
         size = reduce(operator.mul, shape, 1)
         return Tensor([random.uniform(low, high) for _ in range(size)], shape)
+
+    @staticmethod
+    def stack(tensors: Iterable['Tensor']) -> 'Tensor':
+        """Copy equally shaped tensors into a batch with a new leading dimension."""
+        inputs = tuple(tensors)
+        if not inputs:
+            raise ValueError("Tensor.stack requires at least one tensor")
+        if not all(isinstance(t, Tensor) for t in inputs):
+            raise TypeError("Tensor.stack expects an iterable of Tensor objects")
+        shape = inputs[0].shape
+        if any(t.shape != shape for t in inputs):
+            raise ValueError("Tensor.stack requires all tensors to have the same shape")
+
+        ranges = [range(d) for d in shape]
+        data = [t.storage[t._get_physical_index(idx)] for t in inputs for idx in product(*ranges)]
+        out = Tensor(Storage(data), (len(inputs),) + shape)
+
+        def _backward(out):
+            # A repeated input receives a contribution from each batch position.
+            for i, t in enumerate(inputs):
+                if not t.requires_grad: continue
+                if t.grad is None: t.grad = Tensor.zeros(shape)
+                t.grad += out.grad[i]
+
+        return out._record('Stack', inputs, _backward)
 
 
     def _get_physical_index(self, logical_indices: List[int]) -> int:
