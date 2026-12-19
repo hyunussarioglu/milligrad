@@ -30,17 +30,6 @@ def make_model():
     )
 
 
-@mg.no_grad()
-def accuracy(model, batches):
-    model.eval()  # Use the channel statistics learned during training.
-    correct = count = 0
-    for images, labels in batches:
-        predicted = model(images).argmax(axis=1).to_list()
-        correct += sum(p == y for p, y in zip(predicted, labels.to_list()))
-        count += labels.size
-    return correct / count
-
-
 def main():
     random.seed(42)
     train = load_digits("train")
@@ -50,21 +39,15 @@ def main():
     criterion = mg.CrossEntropyLoss()
 
     print(f"Training on {len(train)} handwritten digits")
-    model.train()
     for epoch in range(1, 6):
-        total = 0.0
-        for images, labels in batches:
-            optimizer.zero_grad()
-            loss = criterion(model(images), labels)
-            loss.backward(retain_graph=False)
-            optimizer.step()
-            total += loss.item() * labels.size
-        print(f"Epoch {epoch}   Training loss {total / len(train):.4f}")
+        stats = mg.train_epoch(model, batches, optimizer, criterion)
+        print(f"Epoch {epoch}   Training loss {stats['loss']:.4f}")
 
     # UCI collected the test digits from a separate group of writers.
     test = load_digits("test")
-    score = accuracy(model, mg.DataLoader(test, batch_size=32))
-    print(f"Test accuracy {score:.1%} on {len(test)} digits from unseen writers")
+    # Evaluation uses the channel statistics learned during training.
+    stats = mg.evaluate(model, mg.DataLoader(test, batch_size=32), criterion)
+    print(f"Test accuracy {stats['accuracy']:.1%} on {len(test)} digits from unseen writers")
 
 
 if __name__ == "__main__":
