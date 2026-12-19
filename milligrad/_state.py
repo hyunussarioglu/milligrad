@@ -1,4 +1,4 @@
-"""Shared validation for model and optimizer snapshots."""
+"""Shared validation for tensor snapshots and training settings."""
 
 import math
 
@@ -25,6 +25,13 @@ def finite_number(value, name: str) -> float:
         except OverflowError:
             pass
     raise ValueError(f"{name} must be a finite number")
+
+
+def nonnegative(value, name: str) -> float:
+    value = finite_number(value, name)
+    if value < 0:
+        raise ValueError(f"{name} must be nonnegative")
+    return value
 
 
 def pack_tensor(tensor: Tensor) -> dict:
