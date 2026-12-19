@@ -4,7 +4,7 @@ Neural Network modules for Milligrad.
 Provides high-level components for building neural networks:
 - Module: Base class for all layers
 - Linear: Fully connected layer
-- Conv2d, MaxPool2d and AvgPool2d for images
+- Conv2d, MaxPool2d, AvgPool2d, BatchNorm2d and Flatten for images
 - Sequential: Container for stacking layers
 - Embedding, LayerNorm and Dropout for sequence models
 - MultiHeadAttention and TransformerEncoderBlock for processing token sequences
@@ -20,7 +20,7 @@ from typing import Any, Callable, Iterable, List
 from milligrad._convolution import _conv2d
 from milligrad._pooling import _pool2d, _pool_settings
 from milligrad._spatial import _pair
-from milligrad._state import pack_tensor, require_keys, unpack_tensor
+from milligrad._state import finite_number, pack_tensor, require_keys, unpack_tensor
 from milligrad.engine import Tensor
 
 
@@ -31,6 +31,9 @@ def _unique_parameters(params: Iterable[Tensor]) -> List[Tensor]:
 
 class Module:
     """Base class for all neural network modules."""
+
+    # Only explicitly declared tensors persist alongside the parameters.
+    _buffer_names = ()
 
     def __init__(self) -> None:
         self.training = True
@@ -61,9 +64,9 @@ class Module:
         """Collect child parameters, counting shared tensors only once."""
         return _unique_parameters(p for child in self.children() for p in child.parameters())
 
-    def named_parameters(self) -> Iterable[tuple[str, Tensor]]:
-        """Yield each parameter once, using its first path through the model."""
-        paths, visited = {}, set()
+    def _tensor_fields(self):
+        """Walk tensor attributes once, including nested and shared modules."""
+        visited = set()
 
         def visit(layer, prefix):
             if id(layer) in visited:
@@ -74,13 +77,19 @@ class Module:
             for key, value in fields:
                 path = f"{prefix}{key}"
                 if isinstance(value, Tensor):
-                    paths.setdefault(id(value), path)
+                    yield path, layer, key, value
                 elif hasattr(value, "parameters"):
-                    visit(value, path + ".")
+                    yield from visit(value, path + ".")
 
+        yield from visit(self, "")
+
+    def named_parameters(self) -> Iterable[tuple[str, Tensor]]:
+        """Yield each parameter once, using its first path through the model."""
+        paths = {}
+        for path, _, _, tensor in self._tensor_fields():
+            paths.setdefault(id(tensor), path)
         # Only parameters() decides membership and order. Unnamed parameters
         # supplied by custom layers get a stable index instead of a memory ID.
-        visit(self, "")
         used = set()
         for i, param in enumerate(_unique_parameters(self.parameters())):
             name = paths.get(id(param), str(i))
@@ -89,18 +98,52 @@ class Module:
             used.add(name)
             yield name, param
 
+    def _buffer_fields(self):
+        seen = set()
+        for path, layer, key, tensor in self._tensor_fields():
+            if key in getattr(layer, "_buffer_names", ()) and id(tensor) not in seen:
+                seen.add(id(tensor))
+                yield path, layer, key, tensor
+
+    def named_buffers(self) -> Iterable[tuple[str, Tensor]]:
+        """Yield persistent non-parameter tensors such as running statistics."""
+        for path, _, _, tensor in self._buffer_fields():
+            yield path, tensor
+
+    def buffers(self) -> List[Tensor]:
+        return [tensor for _, tensor in self.named_buffers()]
+
+    def _state_tensors(self) -> dict[str, Tensor]:
+        tensors = dict(self.named_parameters())
+        for name, tensor in self.named_buffers():
+            if name in tensors:
+                raise ValueError(f"Duplicate state name {name!r}")
+            tensors[name] = tensor
+        return tensors
+
+    def _validate_buffers(self, tensors: dict[str, Tensor]) -> None:
+        for path, layer, key, _ in self._buffer_fields():
+            layer._validate_buffer(key, tensors[path])
+
+    def _validate_buffer(self, name: str, value: Tensor) -> None:
+        """Subclasses may impose additional constraints on persistent buffers."""
+
     def state_dict(self) -> dict:
-        """Snapshot parameter values as independent, JSON-compatible records."""
-        return {name: pack_tensor(p) for name, p in self.named_parameters()}
+        """Snapshot parameters and persistent buffers as independent JSON records."""
+        tensors = self._state_tensors()
+        self._validate_buffers(tensors)
+        return {name: pack_tensor(t) for name, t in tensors.items()}
 
     def _prepare_state(self, state: dict) -> Callable[[], None]:
         """Validate now so a checkpoint can commit model and optimizer together."""
-        params = dict(self.named_parameters())
-        require_keys(state, params, "model state")
-        uses = Counter(p.storage for p in params.values())
+        tensors = self._state_tensors()
+        require_keys(state, tensors, "model state")
+        sources = {name: unpack_tensor(state[name], t.shape, name) for name, t in tensors.items()}
+        self._validate_buffers(sources)
+        uses = Counter(t.storage for t in tensors.values())
         dense, views = [], {}
-        for name, param in params.items():
-            source = unpack_tensor(state[name], param.shape, name)
+        for name, param in tensors.items():
+            source = sources[name]
             if param.is_contiguous() and uses[param.storage] == 1:
                 dense.append((param, source))
                 continue
@@ -119,7 +162,7 @@ class Module:
                     param.storage[param.offset + i] = source.storage[i]
             for (storage, i), value in views.items():
                 storage[i] = value
-            for param in params.values():
+            for param in tensors.values():
                 param.grad = None
 
         return commit
@@ -382,6 +425,112 @@ class LayerNorm(Module):
 
     def parameters(self) -> List[Tensor]:
         return [p for p in (self.weight, self.bias) if p is not None]
+
+
+class Flatten(Module):
+    """Merge dimensions start_dim through end_dim, keeping the batch by default."""
+
+    def __init__(self, start_dim: int = 1, end_dim: int = -1) -> None:
+        super().__init__()
+        if type(start_dim) is not int or type(end_dim) is not int:
+            raise TypeError("Flatten dimensions must be integers")
+        self.start_dim = start_dim
+        self.end_dim = end_dim
+
+    def forward(self, x: Tensor) -> Tensor:
+        return x.flatten(self.start_dim, self.end_dim)
+
+
+class BatchNorm2d(Module):
+    """Normalize each NCHW channel across the batch and spatial dimensions.
+
+    Training normalizes with the population variance. The running estimate
+    uses the unbiased sample variance and is used during evaluation.
+    Set momentum=None to average the statistics of all batches equally.
+    """
+
+    _buffer_names = ("running_mean", "running_var", "num_batches_tracked")
+
+    def __init__(self, num_features: int, eps: float = 1e-5, momentum: float | None = 0.1,
+                 affine: bool = True, track_running_stats: bool = True) -> None:
+        super().__init__()
+        if type(num_features) is not int or num_features <= 0:
+            raise ValueError("num_features must be a positive integer")
+        if finite_number(eps, "eps") <= 0:
+            raise ValueError("eps must be positive")
+        if momentum is not None and not 0 <= finite_number(momentum, "momentum") <= 1:
+            raise ValueError("momentum must be between 0 and 1 or None")
+        if type(affine) is not bool or type(track_running_stats) is not bool:
+            raise TypeError("affine and track_running_stats must be booleans")
+        self.num_features, self.eps, self.momentum = num_features, eps, momentum
+        self.affine, self.track_running_stats = affine, track_running_stats
+        shape = (num_features,)
+        self.weight = self.bias = None
+        if affine:
+            self.weight = Tensor.ones(shape)
+            self.bias = Tensor.zeros(shape)
+            self.weight.requires_grad = self.bias.requires_grad = True
+        self.running_mean = Tensor.zeros(shape) if track_running_stats else None
+        self.running_var = Tensor.ones(shape) if track_running_stats else None
+        self.num_batches_tracked = Tensor(0) if track_running_stats else None
+
+    def parameters(self) -> List[Tensor]:
+        return [self.weight, self.bias] if self.affine else []
+
+    def _validate_buffer(self, name: str, value: Tensor) -> None:
+        if name == "running_var" and any(v < 0 for v in value._values()):
+            raise ValueError("BatchNorm2d running_var must be nonnegative")
+        if name == "num_batches_tracked":
+            count = value.item()
+            if count < 0 or not float(count).is_integer():
+                raise ValueError("num_batches_tracked must be a nonnegative integer")
+
+    def _update_stats(self, mean: Tensor, variance: Tensor, count: int) -> None:
+        # Only floats enter the running buffers, keeping earlier graphs collectible.
+        rate = self.momentum if self.momentum is not None else 1.0 / self.num_batches_tracked.item()
+
+        def update(buffer, channel, value):
+            index = buffer._get_physical_index((channel,))
+            buffer.storage[index] = (1 - rate) * buffer.storage[index] + rate * value
+
+        for c, (m, v) in enumerate(zip(mean._values(), variance._values())):
+            update(self.running_mean, c, m)
+            update(self.running_var, c, v * (count / (count - 1)))
+
+    def forward(self, x: Tensor) -> Tensor:
+        if x.ndim != 4 or x.shape[1] != self.num_features:
+            raise ValueError(f"Expected shape (N, {self.num_features}, H, W), got {x.shape}")
+        count = x.size // self.num_features
+        shape = (1, self.num_features, 1, 1)
+        use_batch = self.training or not self.track_running_stats
+        if use_batch and count == 1:
+            raise ValueError("BatchNorm2d needs more than one value per channel for batch statistics")
+        stats = None
+        if count == 0:
+            out = x * 1.0
+        elif use_batch:
+            # Shift first to preserve small differences around a large common offset.
+            axes = (0, 2, 3)
+            origin = x.detach()[:1, :, :1, :1]
+            shifted = x - origin
+            mean = shifted.mean(axis=axes, keepdim=True)
+            centered = shifted - mean
+            variance = (centered ** 2).mean(axis=axes, keepdim=True)
+            out = centered / (variance + self.eps).sqrt()
+            if self.track_running_stats:
+                stats = (origin + mean.detach(), variance, count)
+        else:
+            centered = x - self.running_mean.reshape(shape)
+            out = centered / (self.running_var.reshape(shape) + self.eps).sqrt()
+        if self.affine:
+            out = out * self.weight.reshape(shape) + self.bias.reshape(shape)
+        # Count successful training calls, including empty batches with no observations.
+        if self.training and self.track_running_stats:
+            counter = self.num_batches_tracked
+            counter.storage[counter.offset] += 1
+            if stats is not None:
+                self._update_stats(*stats)
+        return out
 
 
 class ReLU(Module):
