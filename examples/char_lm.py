@@ -87,8 +87,8 @@ def generate(model, prompt, new_chars):
     model.eval()
     ids = encode(prompt)
     for _ in range(new_chars):
-        scores = model(Tensor([ids[-CONTEXT:]]))[0, -1].to_list()
-        ids.append(scores.index(max(scores)))
+        scores = model(Tensor([ids[-CONTEXT:]]))[0, -1]
+        ids.append(int(scores.argmax().item()))
     return "".join(VOCAB[i] for i in ids)
 
 

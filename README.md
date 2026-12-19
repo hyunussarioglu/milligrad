@@ -7,7 +7,8 @@ A **tensor-based autograd engine** with full support for **n-dimensional arrays*
 - **Scalar-free Tensors**: N-dimensional tensor support from the ground up (unlike Micrograd's scalar-only design)
 - **Broadcasting**: Automatic shape broadcasting following NumPy conventions
 - **Tensor Slicing**: Efficient slicing with proper gradient propagation
-- **Advanced Operations**: Matrix multiplication, reshaping, permutations, reductions (sum, max, mean)
+- **Tensor operations** include batched matrix multiplication, reshaping, permutations, `abs`, and `sqrt`
+- **Reductions** support `sum`, `mean`, `min`, `max`, and `argmax`
 - **Contiguity Handling**: Safe reshape with automatic contiguous copies for non-contiguous tensors
 - **Gradient control** with `requires_grad`, `no_grad()`, and `Tensor.detach()`
 - **Graph visualization** with `to_dot()` for inspecting operations, shapes, and gradients
@@ -50,6 +51,8 @@ examples/
 ├── iris.py            # Classify flowers using shuffled mini-batches
 ├── next_token.py      # Learn the cycle of the four seasons
 └── notebook_tutorial.ipynb    # Interactive tutorial notebook
+benchmarks/
+└── tensor_ops.py      # Timings and peak memory for tensor operations and training
 tests/
 └── test_milligrad.py  # Comprehensive test suite
 demo.py                # PyTorch comparison script
@@ -84,6 +87,37 @@ loss = (c ** 2).sum()
 loss.backward()
 print(a.grad)  # Gradient of loss w.r.t. a
 ```
+
+### Reductions and element-wise math
+
+Pick the class with the highest score in each row with `argmax(axis=-1)`.
+Ties go to the first index. Omitting `axis` gives the first maximum's flat
+index in logical row-major order, including for transposed and reversed views.
+Indices are stored in a tensor without gradient history. Milligrad stores
+numbers as floats, so use `int(index.item())` to index a Python list.
+
+```pycon
+>>> from milligrad import Tensor
+>>> scores = Tensor([[1, 4, 4], [3, -1, -1]], requires_grad=True)
+>>> scores.argmax(axis=-1).to_list()
+[1.0, 0.0]
+>>> scores.min(axis=1, keepdim=True).to_list()
+[[1.0], [-1.0]]
+>>> scores.min(axis=1).sum().backward()
+>>> scores.grad.to_list()
+[[1.0, 0.0, 0.0], [0.0, 0.5, 0.5]]
+>>> abs(Tensor([-4, 0, 9])).sqrt().to_list()
+[2.0, 0.0, 3.0]
+
+```
+
+- `sum`, `mean`, `min`, and `max` accept a single axis or a tuple of axes.
+  Use `keepdim=True` to preserve each reduced dimension at size one.
+  A full reduction produces a scalar with shape `()`. Use `.item()` for its value.
+- Reducing an empty axis gives zero for `sum` and NaN for `mean`.
+  `min`, `max`, and `argmax` require a nonempty reduction axis.
+- `x.abs()` and `abs(x)` have derivative zero at zero.
+  `x.sqrt()` returns NaN for negative inputs and has an infinite slope at zero.
 
 ### Building a Neural Network
 
@@ -441,9 +475,9 @@ loss.backward()  # Computes gradients for a, b, c, d
 print(a.grad)    # Gradient of loss w.r.t. a
 ```
 
-When several elements tie for the maximum, `Tensor.max()` divides the
-incoming gradient equally among them within each reduction group. For
-example, the gradient of `max([4, 4, 1])` is `[0.5, 0.5, 0.0]`.
+Both `Tensor.min()` and `Tensor.max()` divide the incoming gradient equally
+among tied values within each reduction group. For example, the gradient
+of `max([4, 4, 1])` is `[0.5, 0.5, 0.0]`.
 
 ### 4. Gradient Unbroadcasting
 
@@ -532,14 +566,28 @@ inputs and backward rules. If two losses share an intermediate, keep the
 graph until both have used it. A later backward pass through a released
 operation raises `RuntimeError` and requires a fresh forward pass.
 
-## Performance Notes
+## Performance and benchmarks
 
-Milligrad prioritizes **educational clarity** over performance:
-- Uses Python loops instead of vectorized operations
-- All operations iterate over tensor elements
-- Ideal for learning, not production
+Milligrad uses pure Python. Contiguous operations read flat storage directly.
+Broadcasting uses a zero stride along repeated dimensions, so adding a row
+of biases to a batch needs no expanded copy. Matrix multiplication reuses a
+single row across the columns of the right operand and accumulates each dot
+product from left to right.
 
-For production use, use [PyTorch](https://pytorch.org/).
+Run the [benchmark](benchmarks/tensor_ops.py) from the repository root.
+The first command times individual operations. The second also trains the
+Iris classifier and the character Transformer and measures peak memory.
+
+```bash
+python -m benchmarks.tensor_ops
+python -m benchmarks.tensor_ops --examples --memory --repeat 7
+```
+
+Each case uses fixed inputs, one warmup run, and the median time per call
+across the requested samples. The example timings include data and model
+setup. `--memory` runs each case once more under `tracemalloc` to measure
+peak Python allocations separately from timing. Compare revisions with the
+same benchmark, Python version, and machine. Timings vary with system load.
 
 ## Testing
 

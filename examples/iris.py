@@ -44,8 +44,8 @@ def evaluate(model, loader):
         logits = model(x)
         # The final batch can be smaller, so give each flower equal weight.
         loss_sum += mg.CrossEntropyLoss()(logits, y).item() * y.size
-        for scores, label in zip(logits.to_list(), y.to_list()):
-            correct += scores.index(max(scores)) == label
+        predictions = logits.argmax(axis=-1).to_list()
+        correct += sum(pred == label for pred, label in zip(predictions, y.to_list()))
         count += y.size
     return loss_sum / count, correct / count
 

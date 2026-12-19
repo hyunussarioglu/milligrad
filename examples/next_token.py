@@ -39,12 +39,14 @@ def main():
     with no_grad():
         logits = model(current)
         final_loss = criterion(logits, following).item()
-        probabilities = Softmax()(logits).to_list()
+        probabilities = Softmax()(logits)
+        predictions = probabilities.argmax(axis=-1).to_list()
 
     print(f"Training loss fell from {initial_loss:.4f} to {final_loss:.4f}")
-    for season, row in zip(seasons, probabilities):
-        prediction = row.index(max(row))
-        print(f"{season} -> {seasons[prediction]} ({row[prediction]:.2%})")
+    for i, season in enumerate(seasons):
+        prediction = int(predictions[i])
+        confidence = probabilities[i, prediction].item()
+        print(f"{season} -> {seasons[prediction]} ({confidence:.2%})")
 
 
 if __name__ == "__main__":
