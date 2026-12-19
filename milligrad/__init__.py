@@ -17,6 +17,8 @@ from milligrad.lr_scheduler import LRScheduler, StepLR, CosineAnnealingLR, Linea
 from milligrad.losses import MSELoss, CrossEntropyLoss
 from milligrad.data import Dataset, TensorDataset, Subset, random_split, DataLoader
 from milligrad.checkpoint import save_checkpoint, load_checkpoint
+from milligrad.metrics import ClassificationMetrics, accuracy, precision, recall, f1_score, confusion_matrix
+from milligrad.training import History, train_epoch, evaluate, fit
 
 __version__ = "0.1.0"
 __author__ = "Hasan Yunus Sarıoğlu"
@@ -34,4 +36,6 @@ __all__ = [
     'MSELoss', 'CrossEntropyLoss',
     'Dataset', 'TensorDataset', 'Subset', 'random_split', 'DataLoader',
     'save_checkpoint', 'load_checkpoint',
+    'ClassificationMetrics', 'accuracy', 'precision', 'recall', 'f1_score', 'confusion_matrix',
+    'History', 'train_epoch', 'evaluate', 'fit',
 ]

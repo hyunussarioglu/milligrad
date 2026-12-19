@@ -34,22 +34,6 @@ def make_model(train):
     return mg.Sequential(standardize, mg.Linear(4, 8), mg.Tanh(), mg.Linear(8, 3))
 
 
-@mg.no_grad()
-def evaluate(model, loader):
-    """Return the mean cross entropy and the fraction of correct predictions."""
-    model.eval()
-    loss_sum = 0.0
-    correct = count = 0
-    for x, y in loader:
-        logits = model(x)
-        # The final batch can be smaller, so give each flower equal weight.
-        loss_sum += mg.CrossEntropyLoss()(logits, y).item() * y.size
-        predictions = logits.argmax(axis=-1).to_list()
-        correct += sum(pred == label for pred, label in zip(predictions, y.to_list()))
-        count += y.size
-    return loss_sum / count, correct / count
-
-
 def main():
     random.seed(42)
     train, valid = mg.random_split(load_iris(), [120, 30], seed=42)
@@ -67,19 +51,11 @@ def main():
     print(f"Iris with {len(train)} training flowers, {len(valid)} validation flowers")
     print(f"{len(batches)} shuffled training batches per epoch")
     print("Epoch   Training loss   Validation loss   Validation accuracy")
-    for epoch in range(1, epochs + 1):
-        model.train()
-        total_loss = 0.0
-        for x, y in batches:
-            optimizer.zero_grad()
-            loss = criterion(model(x), y)
-            loss.backward(retain_graph=False)
-            mg.clip_grad_norm_(model.parameters(), max_norm=1.0)
-            optimizer.step()
-            scheduler.step()
-            total_loss += loss.item() * y.size
-        val_loss, accuracy = evaluate(model, validation)
-        print(f"{epoch:5d}   {total_loss / len(train):13.4f}   {val_loss:15.4f}   {accuracy:19.1%}")
+    history = mg.fit(model, batches, optimizer, criterion, epochs, val_loader=validation,
+                     scheduler=scheduler, max_grad_norm=1.0)
+    for row in history.epochs:
+        print(f"{row['epoch']:5d}   {row['train_loss']:13.4f}   "
+              f"{row['val_loss']:15.4f}   {row['val_accuracy']:19.1%}")
 
 
 if __name__ == "__main__":

@@ -19,7 +19,8 @@ A **tensor-based autograd engine** with full support for **n-dimensional arrays*
 - **Neural network modules** include Linear, Embedding, LayerNorm, Dropout, and Sequential
 - **Image classification** with Conv2d, BatchNorm2d, MaxPool2d, AvgPool2d, and Flatten
 - **Transformers** support multi-head self-attention, cross-attention, and causal masking
-- **Training and evaluation** with `model.train()` and `model.eval()` for nested models
+- **Training and evaluation** with epoch summaries, validation, early stopping, and best checkpoints
+- **Classification metrics** include accuracy, precision, recall, F1, and confusion matrices
 - **Mini-batches** with lazy datasets, reproducible shuffling, and training and validation splits
 - **JSON checkpoints** for loading weights or resuming the optimizer, scheduler, and data loader
 - **Educational Design**: Clean, well-commented code optimized for learning
@@ -43,10 +44,12 @@ milligrad/
 ├── engine.py          # Core Tensor class with autograd and utilities
 ├── grad_mode.py       # Gradient recording contexts
 ├── graph.py           # Graphviz DOT export
-├── nn.py              # Neural network modules
+├── losses.py          # Loss functions
 ├── lr_scheduler.py    # Warmup, step decay and cosine annealing
+├── metrics.py         # Classification scores over one or many batches
+├── nn.py              # Neural network modules
 ├── optim.py           # Optimizers (SGD, Adam, AdamW)
-└── losses.py          # Loss functions
+└── training.py        # Train, evaluate, record history and resume a run
 examples/
 ├── autograd_graph.py  # Visualize the gradient of a shared bias
 ├── basic_usage.py     # Basic usage examples
@@ -216,12 +219,114 @@ The same seed reproduces the sequence of epoch orders independently of dropout.
   pass a `collate_fn` that combines a list of samples into one batch.
   `Tensor.stack` keeps gradients connected to the input tensors.
 
+### Train and evaluate a model
+
+`fit` takes a model, a training loader, an optimizer and a mean loss function.
+Here a linear classifier learns which side of zero each input falls on. The
+last training batch contains just one sample.
+
+```pycon
+>>> import random
+>>> import milligrad as mg
+>>> random.seed(42)
+>>> train = mg.TensorDataset(mg.Tensor([[-2], [-1], [1], [2]]), mg.Tensor([0, 0, 1, 1]))
+>>> valid = mg.TensorDataset(mg.Tensor([[-1.5], [1.5]]), mg.Tensor([0, 1]))
+>>> batches = mg.DataLoader(train, batch_size=3, shuffle=True, seed=7)
+>>> validation = mg.DataLoader(valid, batch_size=2)
+>>> model = mg.Linear(1, 2)
+>>> opt = mg.SGD(model.parameters(), lr=0.5)
+>>> loss = mg.CrossEntropyLoss()
+>>> history = mg.fit(model, batches, opt, loss, epochs=4, val_loader=validation)
+>>> history.step, history.epochs[-1]["val_accuracy"]
+(8, 1.0)
+>>> mg.evaluate(model, validation, loss)["f1_score"]
+1.0
+
+```
+
+Each row of `history.epochs` records the one-based `epoch`, cumulative optimizer
+`step`, starting `lr` and scores prefixed with `train_` or `val_`. Pass
+`verbose=True` to print progress each epoch. Start `fit` with separate
+`DataLoader` instances at epoch boundaries.
+
+For direct control, call `mg.train_epoch(model, batches, opt, loss)` and
+`mg.evaluate(model, validation, loss)`. Both consume the remaining batches of
+one epoch. They accept iterables of `(*inputs, targets)` and return `samples`,
+`batches` and mean `loss` weighted by sample count. Training scores use the
+predictions from before each update. Evaluation disables gradient recording
+and restores each layer's previous training mode, including on failure.
+
+Both `train_epoch` and `fit` accept `max_grad_norm` for clipping before each
+update and `scheduler` for adjusting the learning rate afterwards. Set
+`scheduler_interval="epoch"` to advance the schedule once per epoch.
+
+#### Classification metrics
+
+`CrossEntropyLoss` enables `accuracy` and macro-averaged `precision`, `recall`
+and `f1_score` from counts across the entire epoch. Use `classification=True`
+for a custom classification loss or `False` to skip scoring. Regression with
+`MSELoss` skips classification metrics by default.
+
+The metric functions accept predicted class IDs of shape `(N,)` or scores of
+shape `(N, C)` and one target ID per example. Confusion matrix rows represent
+actual classes and columns represent predictions.
+
+```pycon
+>>> predictions, targets = mg.Tensor([0, 1, 1]), mg.Tensor([0, 0, 1])
+>>> mg.confusion_matrix(predictions, targets).to_list()
+[[1.0, 1.0], [0.0, 1.0]]
+>>> mg.recall(predictions, targets, average=None)
+[0.5, 1.0]
+
+```
+
+Precision, recall and F1 support `average="macro"` (equal class weights),
+`"weighted"` (by target frequency), `"micro"` (global counts) and `None`
+(one value per class). Undefined scores are zero. With class IDs, the range
+starts at zero and includes the largest ID observed. Pass `num_classes` to
+include unseen classes. For streaming metrics, call `update(predictions, targets)`
+on a `mg.ClassificationMetrics()` instance for each batch, then `compute()` or
+`confusion_matrix()`. Call `reset()` before the next epoch.
+
+#### Early stopping and resuming a run
+
+Use validation loss to select weights. Reserve the test set for final evaluation.
+With the objects from the example above, the following runs up to ten more
+epochs, saving the best and latest states in separate files.
+
+```python
+options = dict(val_loader=validation, patience=3, min_delta=0.001,
+               best_path="best.json", checkpoint_path="latest.json")
+history = mg.fit(model, batches, opt, loss, epochs=10, verbose=True, **options)
+print(history.best_epoch, history.best_loss, history.stopped_early)
+
+# Continue the same run for up to five additional epochs.
+history = mg.fit(model, batches, opt, loss, epochs=5, resume_from="latest.json", **options)
+
+# Load the best weights for inference without changing the training model.
+best = mg.Linear(1, 2).eval()
+mg.load_checkpoint("best.json", best)
+```
+
+`best_path` saves every strictly lower validation loss. The model keeps its
+latest weights. Patience resets when validation loss falls by more than
+`min_delta` since the last reset. Three consecutive epochs without that
+improvement stop this run. Resuming a stopped run returns its history
+without further updates.
+
+`checkpoint_path` saves each completed epoch. To resume in a new process,
+recreate the same model, criterion, optimizer and optional scheduler types,
+data splits, batching and fit settings. Pass `resume_from` a file written
+by `fit`. Both shuffle seeds, the full history and the stopping decision
+carry over. Use `save_checkpoint` and `load_checkpoint` for a manual
+training loop that needs to resume mid-epoch.
+
 #### Classify Iris flowers
 
 The [Iris example](examples/iris.py) runs offline with the [bundled UCI dataset](examples/data/README.md).
 It fits feature scaling on just the 120 training flowers and measures accuracy
 on 30 held-out flowers. Each epoch has seven batches of 16 and one of eight.
-It weights each batch loss by its sample count when reporting the mean.
+It uses `fit` to record loss and accuracy on every epoch.
 AdamW warms up for the first epoch and follows a cosine schedule for the
 remaining five. The example clips the gradient norm before each update.
 
@@ -462,7 +567,9 @@ assert x.shape == (1, 2)  # The final sample in the saved epoch
   `load_checkpoint`. This restores its settings and position. Its `last_epoch`
   counts scheduler calls independently of the `step` value returned by
   `load_checkpoint`. Schedulers also support `state_dict()` and `load_state_dict()`.
-- Saving a scheduler uses checkpoint version 3. Earlier files remain readable
+- `fit` writes version 4 with the epoch history, validation loader and fit settings.
+  `load_checkpoint` can read these files directly for inference.
+- Saving a scheduler with `save_checkpoint` uses version 3. Earlier files remain readable
   without `scheduler=`. For old Adam snapshots with only a global update
   count, Milligrad initializes each parameter's counter from that count.
 - Loader state contains the shuffle seed, epoch, next batch and batching
@@ -678,6 +785,9 @@ comparisons](tests/test_vision_parity.py) cover grouped convolution, pooling,
 flattening, BatchNorm statistics, and gradients. The [optimization
 comparisons](tests/test_optimization_parity.py) check Adam and AdamW updates,
 clipped gradients, and learning rates through warmup and decay.
+
+The [resume tests](tests/test_fit_resume.py) compare an uninterrupted run
+with a restart using dropout, shuffled loaders, a scheduler and early stopping.
 
 ## Demo: Milligrad vs PyTorch
 

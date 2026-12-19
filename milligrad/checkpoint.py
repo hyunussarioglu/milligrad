@@ -16,6 +16,7 @@ from milligrad.optim import Optimizer
 _VERSION = 1
 _LOADER_VERSION = 2
 _SCHEDULER_VERSION = 3
+_FIT_VERSION = 4
 
 
 def _check_step(step: int) -> None:
@@ -63,6 +64,10 @@ def save_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer
     Pass the optimizer's scheduler after advancing it for the next update.
     A failed write leaves any previous checkpoint in place.
     """
+    _write_checkpoint(path, _checkpoint_data(model, optimizer, step, loader, scheduler))
+
+
+def _checkpoint_data(model, optimizer, step, loader, scheduler, *, fit_state=None):
     _check_step(step)
     training = None
     if optimizer is not None:
@@ -80,7 +85,12 @@ def save_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer
             raise ValueError("Pass the optimizer associated with the scheduler")
         checkpoint.update(version=_SCHEDULER_VERSION, scheduler=scheduler.state_dict())
         scheduler._check_optimizer_lr(optimizer.lr)
+    if fit_state is not None:
+        checkpoint.update(version=_FIT_VERSION, fit=fit_state)
+    return checkpoint
 
+
+def _write_checkpoint(path, checkpoint):
     # A temporary file in the same directory lets us replace the target atomically.
     path = Path(path)
     tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
@@ -114,24 +124,41 @@ def load_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer
     training/evaluation mode. No gradients or computation graphs are loaded.
     To resume sampling, pass a loader over the same data in the same order.
     To resume scheduling, pass a scheduler of the saved type bound to the optimizer.
+    For checkpoints written by fit(), use fit(resume_from=...) to also continue
+    the history, validation loader and early stopping.
     """
     if restore_rng is None:
         restore_rng = optimizer is not None
     if not isinstance(restore_rng, bool):
         raise TypeError("restore_rng must be a boolean or None")
+    return _restore_checkpoint(_read_checkpoint(path), model, optimizer, loader, scheduler,
+                               restore_rng=restore_rng)
+
+
+def _read_checkpoint(path):
     with open(path, encoding="utf-8") as file:
         checkpoint = json.load(file, object_pairs_hook=_unique_keys)
     keys = ("version", "step", "model", "training")
     version = checkpoint.get("version") if isinstance(checkpoint, dict) else None
-    if version == _SCHEDULER_VERSION:
+    if version == _FIT_VERSION:
+        keys += ("fit", "loader")
+        if "scheduler" in checkpoint:
+            keys += ("scheduler",)
+    elif version == _SCHEDULER_VERSION:
         keys += ("scheduler",)
-    if version == _LOADER_VERSION or (version == _SCHEDULER_VERSION and "loader" in checkpoint):
+        if "loader" in checkpoint:
+            keys += ("loader",)
+    elif version == _LOADER_VERSION:
         keys += ("loader",)
     require_keys(checkpoint, keys, "checkpoint")
-    if type(version) is not int or version not in (_VERSION, _LOADER_VERSION, _SCHEDULER_VERSION):
+    supported = (_VERSION, _LOADER_VERSION, _SCHEDULER_VERSION, _FIT_VERSION)
+    if type(version) is not int or version not in supported:
         raise ValueError("Unsupported checkpoint version")
     _check_step(checkpoint["step"])
+    return checkpoint
 
+
+def _restore_checkpoint(checkpoint, model, optimizer, loader, scheduler, *, restore_rng):
     # Stage every requested change before writing to any live tensor or the RNG.
     apply_model = model._prepare_state(checkpoint["model"])
     training = checkpoint["training"]
