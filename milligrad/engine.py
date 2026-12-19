@@ -9,7 +9,8 @@ References:
 
 import math
 import random
-from itertools import product
+import sys
+from itertools import product, repeat
 from functools import reduce
 import operator
 from typing import Any, Tuple, Optional, Callable, Iterable, List, Union
@@ -60,6 +61,65 @@ def broadcast_shapes(s1: Tuple[int, ...], s2: Tuple[int, ...]) -> Tuple[int, ...
         elif d2 == 1: out_shape.append(d1)
         else: raise ValueError(f"Shape mismatch: {s1} vs {s2}")
     return tuple(out_shape)
+
+
+def _broadcast_strides(shape: tuple, strides: tuple, out_shape: tuple) -> tuple:
+    """Align an input with a compatible result. Repeated dimensions never advance."""
+    leading = (0,) * (len(out_shape) - len(shape))
+    return leading + tuple(0 if d == 1 else s for d, s in zip(shape, strides))
+
+
+def _offsets(shape: tuple, strides: tuple, start: int = 0) -> Iterable[int]:
+    """Visit storage indices in logical order, including reversed and repeated rows."""
+    if not shape:
+        yield start
+        return
+    if 0 in shape:
+        return
+    # Walk a whole row at a time. Keep a single index for the outer axes.
+    width, step = shape[-1], strides[-1]
+    index = [0] * (len(shape) - 1)
+    base = start
+    for _ in range(math.prod(shape[:-1])):
+        if step == 0:
+            yield from repeat(base, width)
+        else:
+            yield from range(base, base + width * step, step)
+        for axis in reversed(range(len(index))):
+            index[axis] += 1
+            base += strides[axis]
+            if index[axis] < shape[axis]:
+                break
+            base -= shape[axis] * strides[axis]
+            index[axis] = 0
+
+
+def _divide(a: float, b: float) -> float:
+    """Use IEEE signs for division by zero, including a denominator of -0.0."""
+    if b != 0:
+        return a / b
+    if a == 0 or math.isnan(a):
+        return math.nan
+    return math.copysign(math.inf, a) * math.copysign(1.0, b)
+
+
+def _divisor_grad(a: float, b: float) -> float:
+    """Evaluate -a / b² without losing a representable slope to the square."""
+    square = b * b
+    if square < sys.float_info.min or math.isinf(square):
+        return _divide(_divide(-a, b), b)
+    return -a / square
+
+
+def _checked_shape(shape: Iterable[int]) -> tuple[int, ...]:
+    """Validate dimensions before allocating storage, consuming iterators once."""
+    try:
+        shape = tuple(map(operator.index, shape))
+    except TypeError:
+        raise ValueError("Tensor shape must use integers") from None
+    if any(d < 0 for d in shape):
+        raise ValueError(f"Expected nonnegative dimensions, got shape {shape}")
+    return shape
 
 
 def unbroadcast(grad: 'Tensor', target_shape: Tuple[int, ...]) -> 'Tensor':
@@ -130,16 +190,14 @@ class Tensor:
                  strides: Optional[Tuple[int, ...]] = None, offset: int = 0,
                  requires_grad: bool = False) -> None:
         # Accept integer indices without silently truncating floats.
+        if shape is not None:
+            shape = _checked_shape(shape)
         try:
-            if shape is not None:
-                shape = tuple(map(operator.index, shape))
             if strides is not None:
                 strides = tuple(map(operator.index, strides))
             offset = operator.index(offset)
         except TypeError:
             raise ValueError("Tensor shape, strides and offset must use integers") from None
-        if shape is not None and any(d < 0 for d in shape):
-            raise ValueError(f"Expected nonnegative dimensions, got shape {shape}")
 
         if isinstance(data, Storage):
             self.storage = data
@@ -193,6 +251,17 @@ class Tensor:
         return Tensor(self.storage, self.shape, self.strides, self.offset)
 
 
+    def _accumulate_grad(self, grad: 'Tensor') -> None:
+        """Store the first contribution directly, then add subsequent ones."""
+        if self.grad is None:
+            # A contribution may be a view or shared with another input. Copy its
+            # logical values once, broadcasting reduced gradients as necessary.
+            data = list(grad._values(self.shape))
+            self.grad = Tensor(Storage(data), self.shape)
+        else:
+            self.grad += grad
+
+
     def _validate_view(self) -> None:
         """A view may use part of storage, but every reachable index must fit."""
         if len(self.strides) != self.ndim:
@@ -244,23 +313,34 @@ class Tensor:
         return self.strides == get_strides(self.shape)
 
 
+    def _values(self, shape: Optional[tuple] = None) -> Iterable[float]:
+        """Read a tensor in logical order, optionally broadcasting to a compatible shape."""
+        data = self.storage.data
+        if shape is None or shape == self.shape:
+            if self.is_contiguous():
+                # A contiguous slice can still cover only part of its storage.
+                if self.offset == 0 and self.size == len(data):
+                    return data
+                indices = range(self.offset, self.offset + self.size)
+            else:
+                indices = _offsets(self.shape, self.strides, self.offset)
+        else:
+            if self.size == 1:
+                return repeat(data[self.offset], math.prod(shape))
+            strides = _broadcast_strides(self.shape, self.strides, shape)
+            indices = _offsets(shape, strides, self.offset)
+        return map(data.__getitem__, indices)
+
+
     def contiguous(self) -> 'Tensor':
         """Return a contiguous copy of the tensor. If already contiguous, return self."""
         if self.is_contiguous():
             return self
-        new_data = []
-        ranges = [range(d) for d in self.shape]
-        for indices in product(*ranges):
-            new_data.append(self.storage[self._get_physical_index(list(indices))])
-        out = Tensor(new_data, self.shape)
+        out = Tensor(Storage(list(self._values())), self.shape)
 
         def _backward(out):
             if not self.requires_grad: return
-            if self.grad is None: self.grad = Tensor.zeros(self.shape)
-            for indices in product(*[range(d) for d in self.shape]):
-                p_self = self.grad._get_physical_index(list(indices))
-                p_out = out.grad._get_physical_index(list(indices))
-                self.grad.storage[p_self] += out.grad.storage[p_out]
+            self._accumulate_grad(out.grad)
 
         return out._record('Contiguous', (self,), _backward)
 
@@ -275,24 +355,28 @@ class Tensor:
     @staticmethod
     def zeros(shape: Tuple[int, ...]) -> 'Tensor': 
         """Create tensor filled with zeros."""
-        return Tensor([0.0]*reduce(operator.mul, shape, 1), shape)
+        shape = _checked_shape(shape)
+        return Tensor(Storage([0.0] * math.prod(shape)), shape)
     
     @staticmethod
     def ones(shape: Tuple[int, ...]) -> 'Tensor': 
         """Create tensor filled with ones."""
-        return Tensor([1.0]*reduce(operator.mul, shape, 1), shape)
+        shape = _checked_shape(shape)
+        return Tensor(Storage([1.0] * math.prod(shape)), shape)
     
     @staticmethod
     def randn(shape: Tuple[int, ...]) -> 'Tensor':
         """Create tensor with standard normal distribution."""
-        size = reduce(operator.mul, shape, 1)
-        return Tensor([random.gauss(0, 1) for _ in range(size)], shape)
+        shape = _checked_shape(shape)
+        data = [random.gauss(0, 1) for _ in range(math.prod(shape))]
+        return Tensor(Storage(data), shape)
     
     @staticmethod
     def uniform(shape: Tuple[int, ...], low: float = -1.0, high: float = 1.0) -> 'Tensor':
         """Create tensor with uniform distribution."""
-        size = reduce(operator.mul, shape, 1)
-        return Tensor([random.uniform(low, high) for _ in range(size)], shape)
+        shape = _checked_shape(shape)
+        data = [random.uniform(low, high) for _ in range(math.prod(shape))]
+        return Tensor(Storage(data), shape)
 
     @staticmethod
     def stack(tensors: Iterable['Tensor']) -> 'Tensor':
@@ -306,16 +390,14 @@ class Tensor:
         if any(t.shape != shape for t in inputs):
             raise ValueError("Tensor.stack requires all tensors to have the same shape")
 
-        ranges = [range(d) for d in shape]
-        data = [t.storage[t._get_physical_index(idx)] for t in inputs for idx in product(*ranges)]
+        data = [value for t in inputs for value in t._values()]
         out = Tensor(Storage(data), (len(inputs),) + shape)
 
         def _backward(out):
             # A repeated input receives a contribution from each batch position.
             for i, t in enumerate(inputs):
                 if not t.requires_grad: continue
-                if t.grad is None: t.grad = Tensor.zeros(shape)
-                t.grad += out.grad[i]
+                t._accumulate_grad(out.grad[i])
 
         return out._record('Stack', inputs, _backward)
 
@@ -412,8 +494,7 @@ class Tensor:
 
         def _backward(out):
             if not self.requires_grad: return
-            if self.grad is None: self.grad = Tensor.zeros(self.shape)
-            self.grad += out.grad.reshape(self.shape)
+            self._accumulate_grad(out.grad.reshape(self.shape))
 
         return out._record('Reshape', (self,), _backward)
 
@@ -426,10 +507,9 @@ class Tensor:
 
         def _backward(out):
             if not self.requires_grad: return
-            if self.grad is None: self.grad = Tensor.zeros(self.shape)
             inv_dims = [0] * len(dims)
             for i, d in enumerate(dims): inv_dims[d] = i
-            self.grad += out.grad.permute(tuple(inv_dims))
+            self._accumulate_grad(out.grad.permute(tuple(inv_dims)))
 
         return out._record('Permute', (self,), _backward)
 
@@ -441,55 +521,51 @@ class Tensor:
         return self.permute(dims)
 
 
+    def _binary(self, other: 'Tensor', fn: Callable[[float, float], float]) -> 'Tensor':
+        """Map pairs of values directly into a fresh dense output."""
+        shape = broadcast_shapes(self.shape, other.shape)
+        data = map(fn, self._values(shape), other._values(shape))
+        return Tensor(Storage(data), shape)
+
+
     def add(self, other: Any) -> 'Tensor':
         """Element-wise addition with broadcasting."""
         other = other if isinstance(other, Tensor) else Tensor(other)
-        out_shape = broadcast_shapes(self.shape, other.shape)
-        out = Tensor.zeros(out_shape)
-        ranges = [range(d) for d in out_shape]
-        for indices in product(*ranges):
-            idx_self, idx_other = [], []
-            diff_s, diff_o = len(out_shape) - len(self.shape), len(out_shape) - len(other.shape)
-            for dim, i in enumerate(indices):
-                if dim >= diff_s: idx_self.append(0 if self.shape[dim-diff_s] == 1 else i)
-                if dim >= diff_o: idx_other.append(0 if other.shape[dim-diff_o] == 1 else i)
-            p_out = out._get_physical_index(indices)
-            p_self = self._get_physical_index(idx_self)
-            p_other = other._get_physical_index(idx_other)
-            out.storage[p_out] = self.storage[p_self] + other.storage[p_other]
+        out = self._binary(other, operator.add)
 
         def _backward(out):
             if self.requires_grad:
-                if self.grad is None: self.grad = Tensor.zeros(self.shape)
-                self.grad += unbroadcast(out.grad, self.shape)
+                self._accumulate_grad(unbroadcast(out.grad, self.shape))
             if other.requires_grad:
-                if other.grad is None: other.grad = Tensor.zeros(other.shape)
-                other.grad += unbroadcast(out.grad, other.shape)
+                other._accumulate_grad(unbroadcast(out.grad, other.shape))
 
         return out._record('+', (self, other), _backward)
+
+
+    def sub(self, other: Any) -> 'Tensor':
+        """Subtract in one pass without materializing a negated operand."""
+        other = other if isinstance(other, Tensor) else Tensor(other)
+        out = self._binary(other, operator.sub)
+
+        def _backward(out):
+            if self.requires_grad:
+                self._accumulate_grad(unbroadcast(out.grad, self.shape))
+            if other.requires_grad:
+                other._accumulate_grad(-unbroadcast(out.grad, other.shape))
+
+        return out._record('-', (self, other), _backward)
 
 
     def mul(self, other: Any) -> 'Tensor':
         """Element-wise multiplication with broadcasting."""
         other = other if isinstance(other, Tensor) else Tensor(other)
-        out_shape = broadcast_shapes(self.shape, other.shape)
-        out = Tensor.zeros(out_shape)
-        ranges = [range(d) for d in out_shape]
-        for indices in product(*ranges):
-            idx_self = [0 if self.shape[d-(len(out_shape)-len(self.shape))]==1 else i for d,i in enumerate(indices) if d >= len(out_shape)-len(self.shape)]
-            idx_other = [0 if other.shape[d-(len(out_shape)-len(other.shape))]==1 else i for d,i in enumerate(indices) if d >= len(out_shape)-len(other.shape)]
-            p_out = out._get_physical_index(indices)
-            val_self = self.storage[self._get_physical_index(idx_self)]
-            val_other = other.storage[other._get_physical_index(idx_other)]
-            out.storage[p_out] = val_self * val_other
+        out = self._binary(other, operator.mul)
 
         def _backward(out):
             if self.requires_grad:
-                if self.grad is None: self.grad = Tensor.zeros(self.shape)
-                self.grad += unbroadcast(out.grad * other, self.shape)
+                self._accumulate_grad(unbroadcast(out.grad * other, self.shape))
             if other.requires_grad:
-                if other.grad is None: other.grad = Tensor.zeros(other.shape)
-                other.grad += unbroadcast(out.grad * self, other.shape)
+                other._accumulate_grad(unbroadcast(out.grad * self, other.shape))
 
         return out._record('*', (self, other), _backward, save=(self, other))
 
@@ -497,33 +573,13 @@ class Tensor:
     def div(self, other: Any) -> 'Tensor':
         """Element-wise division with broadcasting. Handles division by zero like NumPy."""
         other = other if isinstance(other, Tensor) else Tensor(other)
-        out_shape = broadcast_shapes(self.shape, other.shape)
-        out = Tensor.zeros(out_shape)
-        ranges = [range(d) for d in out_shape]
-        for indices in product(*ranges):
-            idx_self = [0 if self.shape[d-(len(out_shape)-len(self.shape))]==1 else i for d,i in enumerate(indices) if d >= len(out_shape)-len(self.shape)]
-            idx_other = [0 if other.shape[d-(len(out_shape)-len(other.shape))]==1 else i for d,i in enumerate(indices) if d >= len(out_shape)-len(other.shape)]
-            p_out = out._get_physical_index(indices)
-            val_self = self.storage[self._get_physical_index(idx_self)]
-            val_other = other.storage[other._get_physical_index(idx_other)]
-
-            if val_other == 0.0:
-                if val_self == 0.0:
-                    out.storage[p_out] = float('nan')
-                elif val_self > 0.0:
-                    out.storage[p_out] = float('inf')
-                else:
-                    out.storage[p_out] = float('-inf')
-            else:
-                out.storage[p_out] = val_self / val_other
+        out = self._binary(other, _divide)
 
         def _backward(out):
             if self.requires_grad:
-                if self.grad is None: self.grad = Tensor.zeros(self.shape)
-                self.grad += unbroadcast(out.grad / other, self.shape)
+                self._accumulate_grad(unbroadcast(out.grad / other, self.shape))
             if other.requires_grad:
-                if other.grad is None: other.grad = Tensor.zeros(other.shape)
-                other.grad += unbroadcast(out.grad * (-self / (other * other)), other.shape)
+                other._accumulate_grad(unbroadcast(out.grad * self._binary(other, _divisor_grad), other.shape))
 
         return out._record('/', (self, other), _backward, save=(self, other))
 
@@ -553,31 +609,41 @@ class Tensor:
         batch_shape = broadcast_shapes(self.shape[:-2], other.shape[:-2])
         M, N, P = self.shape[-2], self.shape[-1], other.shape[-1]
         out_shape = batch_shape + (M, P)
-        out = Tensor.zeros(out_shape)
-        ranges = [range(d) for d in batch_shape]
-        for b_idx in product(*ranges):
-            def get_offset(tensor, b_indices):
-                off, diff = tensor.offset, len(batch_shape) - (len(tensor.shape) - 2)
-                for i, idx in enumerate(b_indices):
-                    if i >= diff:
-                        real_dim = i - diff
-                        off += (0 if tensor.shape[real_dim] == 1 else idx) * tensor.strides[real_dim]
-                return off
-            base_s, base_o, base_out = get_offset(self, b_idx), get_offset(other, b_idx), out._get_physical_index(b_idx+(0,0))
-            for i in range(M):
-                for j in range(P):
-                    acc = 0.0
-                    for k in range(N):
-                        acc += self.storage[base_s + i*self.strides[-2] + k*self.strides[-1]] * other.storage[base_o + k*other.strides[-2] + j*other.strides[-1]]
-                    out.storage[base_out + i*out.strides[-2] + j*out.strides[-1]] = acc
+        if N == 0 or 0 in out_shape:
+            out = Tensor.zeros(out_shape)
+        else:
+            a, b = self.storage.data, other.storage.data
+            row_step, a_step = self.strides[-2:]
+            b_step, col_step = other.strides[-2:]
+            a_batch = _broadcast_strides(self.shape[:-2], self.strides[:-2], batch_shape)
+            b_batch = _broadcast_strides(other.shape[:-2], other.strides[:-2], batch_shape)
+            a_starts = _offsets(batch_shape, a_batch, self.offset)
+            b_starts = _offsets(batch_shape, b_batch, other.offset)
+            result = []
+            for start_a, start_b in zip(a_starts, b_starts):
+                for i in range(M):
+                    # Gather one row and reuse it for every output column.
+                    # A negative slice stop would wrap around from the end.
+                    first = start_a + i * row_step
+                    if a_step == 0:
+                        row = [a[first]] * N
+                    else:
+                        stop = first + N * a_step
+                        row = a[first:stop if stop >= 0 else None:a_step]
+                    for j in range(P):
+                        index = start_b + j * col_step
+                        acc = 0.0
+                        for value in row:
+                            acc += value * b[index]
+                            index += b_step
+                        result.append(acc)
+            out = Tensor(Storage(result), out_shape)
 
         def _backward(out):
             if self.requires_grad:
-                if self.grad is None: self.grad = Tensor.zeros(self.shape)
-                self.grad += unbroadcast(out.grad.matmul(other.transpose(-2, -1)), self.shape)
+                self._accumulate_grad(unbroadcast(out.grad.matmul(other.transpose(-2, -1)), self.shape))
             if other.requires_grad:
-                if other.grad is None: other.grad = Tensor.zeros(other.shape)
-                other.grad += unbroadcast(self.transpose(-2, -1).matmul(out.grad), other.shape)
+                other._accumulate_grad(unbroadcast(self.transpose(-2, -1).matmul(out.grad), other.shape))
 
         return out._record('@', (self, other), _backward, save=(self, other))
 
@@ -660,9 +726,7 @@ class Tensor:
 
     def _unary(self, fn: Callable[[float], float]) -> 'Tensor':
         """Read elements in logical order and write a new contiguous result."""
-        ranges = [range(d) for d in self.shape]
-        data = [fn(self.storage[self._get_physical_index(idx)]) for idx in product(*ranges)]
-        return Tensor(Storage(data), self.shape)
+        return Tensor(Storage(map(fn, self._values())), self.shape)
 
 
     def exp(self) -> 'Tensor':
@@ -671,8 +735,7 @@ class Tensor:
 
         def _backward(out):
             if not self.requires_grad: return
-            if self.grad is None: self.grad = Tensor.zeros(self.shape)
-            self.grad += out * out.grad
+            self._accumulate_grad(out * out.grad)
 
         return out._record('Exp', (self,), _backward, save=(out,))
 
@@ -688,9 +751,8 @@ class Tensor:
 
         def _backward(out):
             if not self.requires_grad: return
-            if self.grad is None: self.grad = Tensor.zeros(self.shape)
             # Derivative of log(x) is 1/x
-            self.grad += out.grad.div(self)
+            self._accumulate_grad(out.grad.div(self))
 
         return out._record('Log', (self,), _backward, save=(self,))
 
@@ -701,10 +763,11 @@ class Tensor:
 
         def _backward(out):
             if not self.requires_grad: return
-            if self.grad is None: self.grad = Tensor.zeros(self.shape)
             # x**0 is constant. Evaluating x**(-1) would fail at x = 0.
-            if exponent == 0: return
-            self.grad += (self.pow(exponent - 1) * exponent) * out.grad
+            if exponent == 0:
+                if self.grad is None: self.grad = Tensor.zeros(self.shape)
+                return
+            self._accumulate_grad((self.pow(exponent - 1) * exponent) * out.grad)
 
         return out._record(f'^{exponent}', (self,), _backward, save=(self,))
 
@@ -732,10 +795,9 @@ class Tensor:
 
         def _backward(out):
             if not self.requires_grad: return
-            if self.grad is None: self.grad = Tensor.zeros(self.shape)
             # 1 - tanh^2
             grad_local = Tensor.ones(self.shape) - (out.pow(2))
-            self.grad += grad_local * out.grad
+            self._accumulate_grad(grad_local * out.grad)
 
         return out._record('Tanh', (self,), _backward, save=(out,))
 
@@ -751,10 +813,9 @@ class Tensor:
 
         def _backward(out):
             if not self.requires_grad: return
-            if self.grad is None: self.grad = Tensor.zeros(self.shape)
             # y * (1 - y)
             grad_local = out * (Tensor.ones(self.shape) - out)
-            self.grad += grad_local * out.grad
+            self._accumulate_grad(grad_local * out.grad)
 
         return out._record('Sigmoid', (self,), _backward, save=(out,))
 
@@ -839,11 +900,11 @@ class Tensor:
     def __add__(self, other: Any) -> 'Tensor': return self.add(other)
     def __mul__(self, other: Any) -> 'Tensor': return self.mul(other)
     def __pow__(self, other: float) -> 'Tensor': return self.pow(other)
-    def __sub__(self, other: Any) -> 'Tensor': return self.add(other * -1)
+    def __sub__(self, other: Any) -> 'Tensor': return self.sub(other)
     def __neg__(self) -> 'Tensor': return self * -1
     def __truediv__(self, other: Any) -> 'Tensor': return self.div(other)
     def __matmul__(self, other: Any) -> 'Tensor': return self.matmul(other)
     def __radd__(self, other: Any) -> 'Tensor': return Tensor(other) + self
     def __rmul__(self, other: Any) -> 'Tensor': return Tensor(other) * self
     def __rsub__(self, other: Any) -> 'Tensor': return Tensor(other) - self
-    def __rtruediv__(self, other: Any) -> 'Tensor': return Tensor(other) * (self ** -1)
+    def __rtruediv__(self, other: Any) -> 'Tensor': return Tensor(other).div(self)
