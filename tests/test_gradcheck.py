@@ -7,7 +7,7 @@ from itertools import product
 import pytest
 
 from milligrad import (
-    CrossEntropyLoss, Embedding, LayerNorm, Tensor,
+    AvgPool2d, BatchNorm2d, Conv2d, CrossEntropyLoss, Embedding, Flatten, LayerNorm, MaxPool2d, Tensor,
     TransformerEncoderBlock, scaled_dot_product_attention,
 )
 
@@ -99,6 +99,38 @@ def test_layer_norm_across_trailing_dimensions():
     x = Tensor([[[1, -3], [2, 4]], [[5, 0], [-1, 3]]])
     weights = Tensor([[1, -2], [3, 4]])
     gradcheck(lambda x: (layer(x) * weights).sum(), x)
+
+
+def test_convolution_input_filter_and_bias():
+    layer = Conv2d(2, 2, (2, 2), stride=(1, 2), padding=(0, 1), dilation=(2, 1), groups=2)
+    image = Tensor(list(range(24)), (1, 2, 4, 3)) / 24
+    kernel = Tensor([0.1, 0.3, -0.4, 0.5, 0.2, -0.1, 0.7, 0.8], (2, 1, 2, 2))
+
+    def loss(x, weight, bias):
+        layer.weight, layer.bias = weight, bias
+        return (layer(x[:, :, ::-1]) ** 2).mean()
+
+    gradcheck(loss, image, kernel, Tensor([0.1, -0.5]))
+
+
+@pytest.mark.parametrize("pool", [MaxPool2d(2, stride=1), AvgPool2d(2, stride=1)])
+def test_overlapping_pooling_and_flatten(pool):
+    # Every maximum is unique, so the numerical derivative is well defined.
+    image = Tensor([1, 2, 3, 5, 9, 4, 7, 8, 6], (1, 1, 3, 3))
+    weights = Tensor([0.5, -1, 2, 3])
+    gradcheck(lambda x: (Flatten()(pool(x).transpose(2, 3)) * weights).sum(), image)
+
+
+def test_batch_norm_input_and_affine_gradients():
+    layer = BatchNorm2d(2, track_running_stats=False)
+    x = Tensor([1, -2, 0, 3, 4, 2, -3, 1], (2, 2, 1, 2))
+    upstream = Tensor([2, 1, -2, 3, 0, -4, 5, 1], x.shape)
+
+    def loss(x, weight, bias):
+        layer.weight, layer.bias = weight, bias
+        return (layer(x) * upstream).sum()
+
+    gradcheck(loss, x, Tensor([2, -1]), Tensor([0.5, 1.5]))
 
 
 def test_repeated_embedding_lookup():
