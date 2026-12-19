@@ -499,6 +499,22 @@ class Tensor:
         return out._record('Reshape', (self,), _backward)
 
 
+    def flatten(self, start_dim: int = 0, end_dim: int = -1) -> 'Tensor':
+        """Merge an inclusive range of dimensions in logical row-major order."""
+        rank = max(1, self.ndim)
+        if type(start_dim) is not int or type(end_dim) is not int:
+            raise TypeError("Flatten dimensions must be integers")
+        if not (-rank <= start_dim < rank and -rank <= end_dim < rank):
+            raise ValueError(f"Flatten dimensions are out of range for shape {self.shape}")
+        start, end = start_dim % rank, end_dim % rank
+        if start > end:
+            raise ValueError("start_dim must precede or equal end_dim")
+        if self.ndim and start == end:
+            return self
+        size = math.prod(self.shape[start:end + 1])
+        return self.reshape(self.shape[:start] + (size,) + self.shape[end + 1:])
+
+
     def permute(self, dims: Tuple[int, ...]) -> 'Tensor':
         """Permute tensor dimensions (reorder axes)."""
         new_shape = tuple(self.shape[i] for i in dims)

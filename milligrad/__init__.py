@@ -7,6 +7,7 @@ from milligrad.grad_mode import is_grad_enabled, no_grad
 from milligrad.graph import to_dot
 from milligrad.nn import (
     Module, Linear, Sequential, Embedding, LayerNorm, Dropout,
+    Conv2d, MaxPool2d, AvgPool2d, BatchNorm2d, Flatten,
     ReLU, Tanh, Sigmoid, Softmax,
     scaled_dot_product_attention, MultiHeadAttention, TransformerEncoderBlock,
 )
@@ -24,6 +25,7 @@ __description__ = "A tiny tensor-based autograd engine with a small PyTorch-like
 __all__ = [
     'Tensor', 'is_grad_enabled', 'no_grad', 'to_dot',
     'Module', 'Linear', 'Sequential', 'Embedding', 'LayerNorm', 'Dropout',
+    'Conv2d', 'MaxPool2d', 'AvgPool2d', 'BatchNorm2d', 'Flatten',
     'ReLU', 'Tanh', 'Sigmoid', 'Softmax',
     'scaled_dot_product_attention', 'MultiHeadAttention', 'TransformerEncoderBlock',
     'Optimizer', 'SGD', 'Adam', 'AdamW',

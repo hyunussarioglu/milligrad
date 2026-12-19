@@ -17,6 +17,7 @@ A **tensor-based autograd engine** with full support for **n-dimensional arrays*
 - **Optimizers** include momentum SGD, Adam, and AdamW with decoupled weight decay
 - **Training stability** with gradient clipping, linear warmup, step decay, and cosine annealing
 - **Neural network modules** include Linear, Embedding, LayerNorm, Dropout, and Sequential
+- **Image classification** with Conv2d, BatchNorm2d, MaxPool2d, AvgPool2d, and Flatten
 - **Transformers** support multi-head self-attention, cross-attention, and causal masking
 - **Training and evaluation** with `model.train()` and `model.eval()` for nested models
 - **Mini-batches** with lazy datasets, reproducible shuffling, and training and validation splits
@@ -32,6 +33,9 @@ Milligrad is inspired by the design principles from:
 ```
 milligrad/
 ├── __init__.py        # Package initialization and exports
+├── _convolution.py    # Grouped image filters and gradients
+├── _pooling.py        # Spatial max and average pooling
+├── _spatial.py        # Shared window geometry
 ├── _state.py          # Validation for snapshots and training settings
 ├── checkpoint.py      # Save and restore training checkpoints
 ├── clip.py            # In-place gradient clipping by norm or value
@@ -48,6 +52,7 @@ examples/
 ├── basic_usage.py     # Basic usage examples
 ├── broadcasting_edge_cases.py # Broadcasting demonstrations
 ├── char_lm.py         # Train a causal Transformer to predict characters
+├── digits.py          # Recognize handwritten digits with a small CNN
 ├── iris.py            # Classify flowers using shuffled mini-batches
 ├── next_token.py      # Learn the cycle of the four seasons
 └── notebook_tutorial.ipynb    # Interactive tutorial notebook
@@ -266,6 +271,61 @@ optimizer update to set the **next** rate.
   reaches its minimum on call 48 and starts rising again on call 49.
   Both schedules default to zero warmup steps.
 
+### Convolutional networks and computer vision
+
+Run the [handwritten digit classifier](examples/digits.py) from the repository
+root. The [bundled UCI images](examples/data/digits.md) work offline.
+
+```bash
+python -m examples.digits
+```
+
+The example trains on 400 images and evaluates on 200 images from different
+writers. Each image has one channel and 8×8 pixels. The model learns six
+filters, pools each feature map down to 4×4, then predicts one of ten digits.
+
+```pycon
+>>> import milligrad as mg
+>>> model = mg.Sequential(
+...     mg.Conv2d(1, 6, kernel_size=3, padding=1, bias=False),
+...     mg.BatchNorm2d(6),
+...     mg.ReLU(),
+...     mg.MaxPool2d(2),
+...     mg.Flatten(),
+...     mg.Linear(6 * 4 * 4, 10),
+... )
+>>> images = mg.Tensor.randn((4, 1, 8, 8))
+>>> logits = model(images)
+>>> logits.shape
+(4, 10)
+>>> loss = mg.CrossEntropyLoss()(logits, mg.Tensor([3, 8, 0, 6]))
+>>> loss.backward(retain_graph=False)
+>>> model.layers[0].weight.grad.shape
+(6, 1, 3, 3)
+
+```
+
+Image batches use `(batch, channels, height, width)` order. Convolution and
+pooling also accept one image with shape `(channels, height, width)`.
+Spatial settings accept an integer or a `(height, width)` pair.
+
+- `Conv2d` slides each filter over the image using zero padding. `stride`
+  moves the filter between outputs and `dilation` spaces the samples within
+  each filter. `groups` splits input and output channels into independent
+  blocks and must divide both channel counts.
+- `MaxPool2d` sends the gradient to the first maximum in a window and
+  ignores padding. `AvgPool2d` includes padded zeros in the divisor by
+  default. Set `count_include_pad=False` to average only valid pixels.
+  Both use the kernel size as the default stride.
+- `BatchNorm2d` normalizes each channel over the batch and spatial axes.
+  Use `model.train()` to update running statistics and `model.eval()`
+  to use them for prediction. With `track_running_stats=False`, both modes
+  use current batch statistics. This requires more than one value per
+  channel for nonempty inputs.
+- `mg.Flatten()` preserves the batch dimension. `x.flatten()` merges
+  all dimensions by default. Both accept inclusive `start_dim` and
+  `end_dim` arguments and preserve logical order on sliced inputs.
+
 ### Attention and Transformers
 
 Attention divides each query by the square root of the key width, then takes
@@ -340,11 +400,13 @@ python -m examples.char_lm --resume char.json --steps 6 --save char.json
 python -m examples.char_lm --load char.json
 ```
 
-For an in-memory snapshot, call `model.state_dict()`. Each named parameter
-has a shape and a flat list of values. These are independent copies in logical
-order, even for slices. `model.named_parameters()` yields the live tensors
-under those same names. Shared parameters appear once, under their first
-name. In custom modules, include any standalone trainable tensors in
+For an in-memory snapshot, call `model.state_dict()`. Each parameter and
+persistent buffer has a shape and a flat list of values. These are independent
+copies in logical order, even for slices. `model.named_parameters()` and
+`model.named_buffers()` yield the live tensors under those same names.
+BatchNorm saves its running mean, variance, and batch count as buffers.
+They stay out of the optimizer. Shared parameters appear once, under their
+first name. In custom modules, include any standalone trainable tensors in
 `parameters()` alongside the parameters of child modules.
 
 ```pycon
@@ -611,7 +673,9 @@ python -m pytest tests/test_gradcheck.py -q
 PyTorch is optional. Install it with `python -m pip install torch` to run
 the PyTorch comparison tests and the demo below. The [Transformer comparisons](tests/test_transformer_parity.py)
 use PyTorch 2.0 or later to check attention outputs, input gradients, and
-every parameter gradient in a causal encoder block. The [optimization
+every parameter gradient in a causal encoder block. The [image layer
+comparisons](tests/test_vision_parity.py) cover grouped convolution, pooling,
+flattening, BatchNorm statistics, and gradients. The [optimization
 comparisons](tests/test_optimization_parity.py) check Adam and AdamW updates,
 clipped gradients, and learning rates through warmup and decay.
 
@@ -641,6 +705,7 @@ The `examples/` directory contains runnable scripts and tutorials:
 - **`autograd_graph.py`** prints the DOT graph for a sum of squares with a broadcast bias.
 - **`broadcasting_edge_cases.py`** - Broadcasting behavior and error cases
 - **`char_lm.py`** trains a tiny Transformer and generates text one character at a time.
+- **`digits.py`** trains a CNN on 8×8 images and tests it on digits from unseen writers.
 - **`iris.py`** trains on shuffled mini-batches and reports validation loss and accuracy.
 - **`next_token.py`** learns to predict the next season from the current one.
 - **`notebook_tutorial.ipynb`** - Interactive Jupyter notebook tutorial
@@ -681,4 +746,4 @@ python examples/basic_usage.py
 ## License
 
 Milligrad code is available under the MIT License. The [Iris dataset](examples/data/README.md)
-is distributed under CC BY 4.0.
+and [handwritten digit subsets](examples/data/digits.md) are distributed under CC BY 4.0.
