@@ -12,6 +12,7 @@ from milligrad.nn import (
 )
 from milligrad.optim import Optimizer, SGD, Adam, AdamW
 from milligrad.clip import clip_grad_norm_, clip_grad_value_
+from milligrad.lr_scheduler import LRScheduler, StepLR, CosineAnnealingLR, LinearWarmup
 from milligrad.losses import MSELoss, CrossEntropyLoss
 from milligrad.data import Dataset, TensorDataset, Subset, random_split, DataLoader
 from milligrad.checkpoint import save_checkpoint, load_checkpoint
@@ -27,6 +28,7 @@ __all__ = [
     'scaled_dot_product_attention', 'MultiHeadAttention', 'TransformerEncoderBlock',
     'Optimizer', 'SGD', 'Adam', 'AdamW',
     'clip_grad_norm_', 'clip_grad_value_',
+    'LRScheduler', 'StepLR', 'CosineAnnealingLR', 'LinearWarmup',
     'MSELoss', 'CrossEntropyLoss',
     'Dataset', 'TensorDataset', 'Subset', 'random_split', 'DataLoader',
     'save_checkpoint', 'load_checkpoint',
