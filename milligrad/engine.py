@@ -650,78 +650,119 @@ class Tensor:
 
     def sum(self, axis: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False) -> 'Tensor':
         """Sum tensor along specified axes."""
-        if axis is None: axis = tuple(range(self.ndim))
-        if isinstance(axis, int): axis = (axis,)
-        axis = tuple(d if d >= 0 else d + self.ndim for d in axis)
-        out_shape = tuple(1 if i in axis and keepdim else d for i, d in enumerate(self.shape) if keepdim or i not in axis)
-        out = Tensor.zeros(out_shape)
-        ranges = [range(d) for d in self.shape]
-        for indices in product(*ranges):
-            p_self = self._get_physical_index(indices)
-            out_indices = tuple(0 if i in axis and keepdim else idx for i, idx in enumerate(indices) if keepdim or i not in axis)
-            p_out = out._get_physical_index(out_indices)
-            out.storage[p_out] += self.storage[p_self]
+        axes = self._reduction_axes(axis)
+        shape, expanded, strides = self._reduction_layout(axes, keepdim)
+        totals = [0.0] * math.prod(shape)
+        for slot, value in zip(_offsets(self.shape, strides), self._values()):
+            totals[slot] += value
+        out = Tensor(Storage(totals), shape)
 
         def _backward(out):
             if not self.requires_grad: return
-            if self.grad is None: self.grad = Tensor.zeros(self.shape)
-            grad_out = out.grad
-            if not keepdim:
-                reshape_shape = list(out.shape)
-                for ax in sorted(axis): reshape_shape.insert(ax, 1)
-                grad_out = grad_out.reshape(tuple(reshape_shape))
-            self.grad += grad_out
+            self._accumulate_grad(out.grad if shape == expanded else out.grad.reshape(expanded))
 
         return out._record('Sum', (self,), _backward)
 
 
+    def _reduction_axes(self, axis) -> Tuple[int, ...]:
+        """Normalize negative axes and accept 0 or -1 for a scalar."""
+        if axis is None:
+            return tuple(range(self.ndim))
+        if not isinstance(axis, (tuple, list)):
+            axis = (axis,)
+        rank = max(1, self.ndim)
+        axes = []
+        for d in axis:
+            if isinstance(d, bool):
+                raise TypeError("Reduction axes must be integers")
+            d = operator.index(d)
+            if not -rank <= d < rank:
+                raise ValueError(f"Reduction axis {d} is out of range for shape {self.shape}")
+            if d % rank in axes:
+                raise ValueError(f"Duplicate reduction axis {d}")
+            axes.append(d % rank)
+        return tuple(axes) if self.ndim else ()
+
+
+    def _reduction_layout(self, axes: tuple, keepdim: bool) -> tuple:
+        """Map input positions to result slots by giving reduced axes zero stride."""
+        expanded = tuple(1 if i in axes else d for i, d in enumerate(self.shape))
+        shape = expanded if keepdim else tuple(d for i, d in enumerate(self.shape) if i not in axes)
+        strides = _broadcast_strides(expanded, get_strides(expanded), self.shape)
+        return shape, expanded, strides
+
+
     def max(self, axis: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False) -> 'Tensor':
         """Reduce along the given axes, sharing gradients equally among tied maxima."""
-        if axis is None: axis = tuple(range(self.ndim))
-        if isinstance(axis, int): axis = (axis,)
-        axis = tuple(d if d >= 0 else d + self.ndim for d in axis)
-        out_shape = tuple(1 if i in axis and keepdim else d for i, d in enumerate(self.shape) if keepdim or i not in axis)
-        out = Tensor([-float('inf')]*reduce(operator.mul, out_shape, 1), out_shape)
-        max_counts = [0] * out.size
+        return self._extreme("Max", axis, keepdim)
 
-        ranges = [range(d) for d in self.shape]
-        for indices in product(*ranges):
-            p_self = self._get_physical_index(indices)
-            val = self.storage[p_self]
-            out_indices = tuple(0 if i in axis and keepdim else idx for i, idx in enumerate(indices) if keepdim or i not in axis)
-            p_out = out._get_physical_index(out_indices)
-            if val > out.storage[p_out]:
-                out.storage[p_out] = val
-                max_counts[p_out] = 1
-            elif val == out.storage[p_out]:
-                max_counts[p_out] += 1
+
+    def min(self, axis: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False) -> 'Tensor':
+        """Reduce along the given axes, sharing gradients equally among tied minima."""
+        return self._extreme("Min", axis, keepdim)
+
+
+    def argmax(self, axis: Optional[int] = None, keepdim: bool = False) -> 'Tensor':
+        """Return the first maximum index along one axis or in logical row-major order."""
+        if isinstance(axis, (tuple, list)):
+            raise TypeError("argmax expects one integer axis or None")
+        return self._extreme("Argmax", axis, keepdim)
+
+
+    def _extreme(self, op: str, axis, keepdim: bool) -> 'Tensor':
+        axes = self._reduction_axes(axis)
+        if any(self.shape[d] == 0 for d in axes):
+            raise ValueError(f"{op} cannot reduce an empty axis")
+        shape, _, strides = self._reduction_layout(axes, keepdim)
+        size = math.prod(shape)
+        values = [0.0] * size
+        counts = [0] * size
+        positions = [0.0] * size if op == "Argmax" else None
+        # Index the requested logical axis even for transposed or reversed inputs.
+        if axis is None or not axes:
+            width, inner = self.size, 1
+        else:
+            width = self.shape[axes[0]]
+            inner = math.prod(self.shape[axes[0] + 1:])
+        better = operator.lt if op == "Min" else operator.gt
+        slots = _offsets(self.shape, strides)
+        for flat, (slot, value) in enumerate(zip(slots, self._values())):
+            best = values[slot]
+            # The first NaN wins, as does the first occurrence of a tied value.
+            if not counts[slot] or better(value, best) or (math.isnan(value) and not math.isnan(best)):
+                values[slot] = value
+                counts[slot] = 1
+                if positions is not None:
+                    positions[slot] = float(flat // inner % width)
+            elif value == best:
+                counts[slot] += 1
+
+        if positions is not None:
+            return Tensor(Storage(positions), shape)
+        out = Tensor(Storage(values), shape)
 
         def _backward(out):
             if not self.requires_grad: return
             if self.grad is None: self.grad = Tensor.zeros(self.shape)
-            ranges = [range(d) for d in self.shape]
-            for indices in product(*ranges):
-                p_self = self._get_physical_index(indices)
-                out_indices = tuple(0 if i in axis and keepdim else idx for i, idx in enumerate(indices) if keepdim or i not in axis)
-                p_out = out._get_physical_index(out_indices)
-                if self.storage[p_self] == out.storage[p_out]:
-                    p_grad_out = out.grad._get_physical_index(out_indices)
-                    p_grad_self = self.grad._get_physical_index(indices)
-                    self.grad.storage[p_grad_self] += out.grad.storage[p_grad_out] / max_counts[p_out]
+            upstream = out.grad.contiguous()
+            dest = _offsets(self.shape, self.grad.strides, self.grad.offset)
+            slots = _offsets(self.shape, strides)
+            for index, slot, value in zip(dest, slots, self._values()):
+                best = out.storage[slot]
+                if math.isnan(best):
+                    self.grad.storage[index] = math.nan
+                elif value == best:
+                    grad = upstream.storage[upstream.offset + slot]
+                    self.grad.storage[index] += grad / counts[slot]
 
-        return out._record('Max', (self,), _backward, save=(self, out))
+        return out._record(op, (self,), _backward, save=(self, out))
 
 
     def mean(self, axis: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False) -> 'Tensor':
         """Mean of tensor along specified axes."""
-        s = self.sum(axis=axis, keepdim=keepdim)
-        if axis is None:
-            count = self.size
-        else:
-            axes = (axis,) if isinstance(axis, int) else axis
-            axes = tuple(d if d >= 0 else d + self.ndim for d in axes)
-            count = reduce(operator.mul, [self.shape[d] for d in axes], 1)
-        return s / Tensor([float(count)], (1,))
+        axes = self._reduction_axes(axis)
+        count = math.prod(self.shape[d] for d in axes)
+        return self.sum(axis=axes, keepdim=keepdim) / count
 
 
     def _unary(self, fn: Callable[[float], float]) -> 'Tensor':
@@ -755,6 +796,33 @@ class Tensor:
             self._accumulate_grad(out.grad.div(self))
 
         return out._record('Log', (self,), _backward, save=(self,))
+
+
+    def abs(self) -> 'Tensor':
+        """Element-wise absolute value with zero derivative at the origin."""
+        out = self._unary(abs)
+
+        def _backward(out):
+            if not self.requires_grad: return
+            sign = self._unary(lambda x: float((x > 0) - (x < 0)))
+            self._accumulate_grad(sign * out.grad)
+
+        return out._record('Abs', (self,), _backward, save=(self,))
+
+
+    def __abs__(self) -> 'Tensor':
+        return self.abs()
+
+
+    def sqrt(self) -> 'Tensor':
+        """Element-wise square root, returning NaN for negative inputs."""
+        out = self._unary(lambda x: math.sqrt(x) if x >= 0 else math.nan)
+
+        def _backward(out):
+            if not self.requires_grad: return
+            self._accumulate_grad(out.grad / (2 * out))
+
+        return out._record('Sqrt', (self,), _backward, save=(out,))
 
 
     def pow(self, exponent: float) -> 'Tensor':
@@ -829,16 +897,15 @@ class Tensor:
         # A scalar represents a single class.
         axes = (axis % rank,) if self.ndim else ()
         with no_grad():
-            shifted = self - self.max(axis=axes, keepdim=True)
+            shifted = self - self.max(axis=axes, keepdim=True) if self.size else self
             exp = shifted.exp()
             out = exp / exp.sum(axis=axes, keepdim=True)
 
         def _backward(out):
             if not self.requires_grad: return
-            if self.grad is None: self.grad = Tensor.zeros(self.shape)
             # Multiply by the softmax Jacobian without building a class-by-class matrix.
             dot = (out.grad * out).sum(axis=axes, keepdim=True)
-            self.grad += out * (out.grad - dot)
+            self._accumulate_grad(out * (out.grad - dot))
 
         return out._record('Softmax', (self,), _backward, save=(out,))
 

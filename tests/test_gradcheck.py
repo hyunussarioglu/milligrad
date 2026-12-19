@@ -49,7 +49,7 @@ def test_broadcast_arithmetic():
     gradcheck(lambda x, s, d: ((x * s / d) ** 2).mean(), x, scale, divisor)
 
 
-@pytest.mark.parametrize("op", [Tensor.exp, Tensor.log, Tensor.tanh, Tensor.sigmoid])
+@pytest.mark.parametrize("op", [Tensor.exp, Tensor.log, Tensor.tanh, Tensor.sigmoid, Tensor.sqrt, Tensor.abs])
 def test_unary_on_strided_view(op):
     x = Tensor([[0.1, 0.3, 0.5, 1.2], [0.8, 1.6, 0.9, 0.4]])
     weights = Tensor([[1, -2], [3, 4]])
@@ -62,9 +62,9 @@ def test_batched_matmul_with_shared_weights():
     gradcheck(lambda x, w: ((x @ w) ** 2).mean(), x, w)
 
 
-@pytest.mark.parametrize("reduce", [Tensor.sum, Tensor.mean, Tensor.max])
+@pytest.mark.parametrize("reduce", [Tensor.sum, Tensor.mean, Tensor.max, Tensor.min])
 def test_multi_axis_reduction(reduce):
-    # Each reduction group has a unique maximum, away from any tie.
+    # Each reduction group has a unique minimum and maximum.
     x = Tensor([[[1, -3], [2, 4]], [[5, 0], [-1, 3]]])
     gradcheck(lambda x: (reduce(x, axis=(0, -1)) ** 2).sum(), x)
 
