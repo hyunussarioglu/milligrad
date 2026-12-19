@@ -13,12 +13,13 @@ A **tensor-based autograd engine** with full support for **n-dimensional arrays*
 - **Graph visualization** with `to_dot()` for inspecting operations, shapes, and gradients
 - **Activation functions** include ReLU, Tanh, Sigmoid, and numerically stable Softmax
 - **Loss Functions**: MSE Loss and Cross-Entropy Loss with numerical stability
-- **Optimizers**: SGD with momentum and Adam optimizer
+- **Optimizers** include momentum SGD, Adam, and AdamW with decoupled weight decay
+- **Training stability** with gradient clipping, linear warmup, step decay, and cosine annealing
 - **Neural network modules** include Linear, Embedding, LayerNorm, Dropout, and Sequential
 - **Transformers** support multi-head self-attention, cross-attention, and causal masking
 - **Training and evaluation** with `model.train()` and `model.eval()` for nested models
 - **Mini-batches** with lazy datasets, reproducible shuffling, and training and validation splits
-- **JSON checkpoints** for loading weights or resuming training with Adam or momentum SGD
+- **JSON checkpoints** for loading weights or resuming the optimizer, scheduler, and data loader
 - **Educational Design**: Clean, well-commented code optimized for learning
 
 ## Architecture
@@ -30,14 +31,16 @@ Milligrad is inspired by the design principles from:
 ```
 milligrad/
 ├── __init__.py        # Package initialization and exports
-├── _state.py          # Validation for tensor snapshots
+├── _state.py          # Validation for snapshots and training settings
 ├── checkpoint.py      # Save and restore training checkpoints
+├── clip.py            # In-place gradient clipping by norm or value
 ├── data.py            # Datasets, subsets, splits and mini-batches
 ├── engine.py          # Core Tensor class with autograd and utilities
 ├── grad_mode.py       # Gradient recording contexts
 ├── graph.py           # Graphviz DOT export
 ├── nn.py              # Neural network modules
-├── optim.py           # Optimizers (SGD, Adam)
+├── lr_scheduler.py    # Warmup, step decay and cosine annealing
+├── optim.py           # Optimizers (SGD, Adam, AdamW)
 └── losses.py          # Loss functions
 examples/
 ├── autograd_graph.py  # Visualize the gradient of a shared bias
@@ -180,10 +183,54 @@ The [Iris example](examples/iris.py) runs offline with the [bundled UCI dataset]
 It fits feature scaling on just the 120 training flowers and measures accuracy
 on 30 held-out flowers. Each epoch has seven batches of 16 and one of eight.
 It weights each batch loss by its sample count when reporting the mean.
+AdamW warms up for the first epoch and follows a cosine schedule for the
+remaining five. The example clips the gradient norm before each update.
 
 ```bash
 python -m examples.iris
 ```
+
+### Training stability and learning rates
+
+`AdamW` multiplies each weight by `1 - lr * weight_decay` before applying
+the Adam update. Weight decay stays out of the gradient moments. Both Adam
+and AdamW skip a parameter with `grad is None`, including its bias-correction
+counter. An explicit zero gradient still counts as an update.
+
+Clip gradients after `backward()` and before `optimizer.step()`. The scheduler
+sets the initial rate when constructed. Call `scheduler.step()` after the
+optimizer update to set the **next** rate.
+
+```pycon
+>>> import milligrad as mg
+>>> w = mg.Tensor([3, 4], requires_grad=True)
+>>> optimizer = mg.AdamW([w], lr=0.04, weight_decay=0.01)
+>>> scheduler = mg.StepLR(optimizer, step_size=3, gamma=0.5, warmup_steps=2, start_factor=0.25)
+>>> scheduler.get_last_lr()
+[0.01]
+>>> optimizer.zero_grad()
+>>> (w ** 2).sum().backward()
+>>> mg.clip_grad_norm_([w], max_norm=1.0)
+10.0
+>>> optimizer.step()
+>>> scheduler.step()
+>>> optimizer.lr
+0.025
+
+```
+
+- `clip_grad_norm_` returns the global norm **before** scaling. It defaults to
+  the L2 norm and accepts any positive `norm_type` or `math.inf`. To clamp
+  each gradient component separately, use `mg.clip_grad_value_([w], 0.5)`.
+  Both skip missing gradients, count shared storage once, and reject nonfinite
+  gradients before writing by default.
+- Use one scheduler step per batch or per epoch. All durations use that unit.
+  Warmup starts at `lr * start_factor` and reaches `lr` after `warmup_steps`
+  calls. `mg.LinearWarmup(optimizer, warmup_steps=5)` holds that rate afterward.
+- `StepLR` multiplies the rate by `gamma` every `step_size` calls after warmup.
+  `mg.CosineAnnealingLR(optimizer, T_max=40, eta_min=0.004, warmup_steps=8)`
+  reaches its minimum on call 48 and starts rising again on call 49.
+  Both schedules default to zero warmup steps.
 
 ### Attention and Transformers
 
@@ -278,10 +325,10 @@ name. In custom modules, include any standalone trainable tensors in
 
 ```
 
-For a file you can use across sessions, call `save_checkpoint` after an
-optimizer step. Pass `loader=` to save the next batch position, even midway
-through an epoch. Recreate the same architecture, optimizer type and parameter
-order before loading. The return value is the completed step count you supplied.
+For a file you can use across sessions, call `save_checkpoint` after advancing
+the optimizer and any scheduler. Pass `loader=` to save the next batch position
+and `scheduler=` to save the next learning rate and schedule. Recreate the same
+architecture, optimizer type and parameter order before loading.
 
 ```python
 import milligrad as mg
@@ -289,29 +336,39 @@ import milligrad as mg
 data = mg.TensorDataset(mg.Tensor([[1, 2], [2, 3], [3, 4]]), mg.Tensor([0, 1, 0]))
 batches = mg.DataLoader(data, batch_size=2, shuffle=True, seed=7)
 model = mg.Linear(2, 2)
-optimizer = mg.Adam(model.parameters(), lr=0.01)
+optimizer = mg.AdamW(model.parameters(), lr=0.01)
+schedule = mg.StepLR(optimizer, step_size=1, gamma=0.5)
 x, y = next(iter(batches))
 loss = mg.CrossEntropyLoss()(model(x), y)
 loss.backward(retain_graph=False)
 optimizer.step()
-mg.save_checkpoint("training.json", model, optimizer, step=1, loader=batches)
+schedule.step()
+mg.save_checkpoint("training.json", model, optimizer, step=1, loader=batches, scheduler=schedule)
 
 restored = mg.Linear(2, 2)
-opt = mg.Adam(restored.parameters())
+opt = mg.AdamW(restored.parameters())
+resumed = mg.StepLR(opt, step_size=1)
 remaining = mg.DataLoader(data, batch_size=2, shuffle=True)
-completed = mg.load_checkpoint("training.json", restored, opt, loader=remaining)
-assert completed == 1 and opt.lr == 0.01
+completed = mg.load_checkpoint("training.json", restored, opt, loader=remaining, scheduler=resumed)
+assert completed == 1 and opt.lr == 0.005
 x, y = next(iter(remaining))
 assert x.shape == (1, 2)  # The final sample in the saved epoch
 ```
 
-- For inference, omit the optimizer when loading either kind of file. Use
+- For inference, pass just the path and model when loading. Use
   `restored.eval()` and `mg.no_grad()` for prediction. To save just the
   weights, use `mg.save_checkpoint("weights.json", model)`.
-- A training checkpoint includes the optimizer settings, buffers, Adam step
-  counter when applicable, and Python's global random state. This lets dropout
+- A training checkpoint includes the optimizer settings, buffers, update
+  counters, and Python's global random state. This lets dropout
   continue with the same draws. Pass `restore_rng=False` to keep your current
   random state. Optimizers also support `state_dict()` and `load_state_dict()`.
+- Pass a scheduler of the saved type attached to the optimizer you pass to
+  `load_checkpoint`. This restores its settings and position. Its `last_epoch`
+  counts scheduler calls independently of the `step` value returned by
+  `load_checkpoint`. Schedulers also support `state_dict()` and `load_state_dict()`.
+- Saving a scheduler uses checkpoint version 3. Earlier files remain readable
+  without `scheduler=`. For old Adam snapshots with only a global update
+  count, Milligrad initializes each parameter's counter from that count.
 - Loader state contains the shuffle seed, epoch, next batch and batching
   settings. Recreate the same dataset, sample order, split and collation
   function. Milligrad checks dataset length and batching options, but the
@@ -332,7 +389,7 @@ assert x.shape == (1, 2)  # The final sample in the saved epoch
 | **Reductions** | Manual via loops | Built-in sum, max, mean |
 | **Gradient Control** | All values tracked | Selective via `requires_grad` flag |
 | **Contiguity** | N/A (scalar) | Safe reshape with contiguous copies |
-| **Optimizers** | Not included | SGD (with momentum) and Adam |
+| **Optimizers** | Not included | SGD (with momentum), Adam, AdamW |
 | **Loss Functions** | Not included | MSE, CrossEntropy (numerically stable) |
 | **Gradient Storage** | Implicit | Explicit strided layout |
 
@@ -506,7 +563,9 @@ python -m pytest tests/test_gradcheck.py -q
 PyTorch is optional. Install it with `python -m pip install torch` to run
 the PyTorch comparison tests and the demo below. The [Transformer comparisons](tests/test_transformer_parity.py)
 use PyTorch 2.0 or later to check attention outputs, input gradients, and
-every parameter gradient in a causal encoder block.
+every parameter gradient in a causal encoder block. The [optimization
+comparisons](tests/test_optimization_parity.py) check Adam and AdamW updates,
+clipped gradients, and learning rates through warmup and decay.
 
 ## Demo: Milligrad vs PyTorch
 

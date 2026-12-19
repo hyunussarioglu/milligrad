@@ -8,12 +8,14 @@ import tempfile
 
 from milligrad._state import finite_number, require_keys
 from milligrad.data import DataLoader
+from milligrad.lr_scheduler import LRScheduler
 from milligrad.nn import Module
 from milligrad.optim import Optimizer
 
 
 _VERSION = 1
 _LOADER_VERSION = 2
+_SCHEDULER_VERSION = 3
 
 
 def _check_step(step: int) -> None:
@@ -52,11 +54,13 @@ def _decode_rng(state) -> tuple:
 
 
 def save_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer | None = None,
-                    *, step: int = 0, loader: DataLoader | None = None) -> None:
+                    *, step: int = 0, loader: DataLoader | None = None,
+                    scheduler: LRScheduler | None = None) -> None:
     """Save parameters and the completed step count, optionally including training state.
 
     Pass an optimizer to include its buffers, hyperparameters and Python's
     random state. Pass the training loader to resume at its next batch.
+    Pass the optimizer's scheduler after advancing it for the next update.
     A failed write leaves any previous checkpoint in place.
     """
     _check_step(step)
@@ -68,9 +72,14 @@ def save_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer
             "rng_state": random.getstate(),
         }
     checkpoint = {"version": _VERSION, "step": step, "model": model.state_dict(), "training": training}
-    # Keep files readable by older versions when no loader state is needed.
+    # Preserve older file formats when the extra state is unnecessary.
     if loader is not None:
         checkpoint.update(version=_LOADER_VERSION, loader=loader.state_dict())
+    if scheduler is not None:
+        if scheduler.optimizer is not optimizer:
+            raise ValueError("Pass the optimizer associated with the scheduler")
+        checkpoint.update(version=_SCHEDULER_VERSION, scheduler=scheduler.state_dict())
+        scheduler._check_optimizer_lr(optimizer.lr)
 
     # A temporary file in the same directory lets us replace the target atomically.
     path = Path(path)
@@ -96,13 +105,15 @@ def _unique_keys(pairs):
 
 
 def load_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer | None = None,
-                    *, restore_rng: bool | None = None, loader: DataLoader | None = None) -> int:
+                    *, restore_rng: bool | None = None, loader: DataLoader | None = None,
+                    scheduler: LRScheduler | None = None) -> int:
     """Load into an existing model and return the saved step count.
 
     Pass a matching optimizer to resume training. By default, only resuming
     training restores Python's global random state. The model keeps its
     training/evaluation mode. No gradients or computation graphs are loaded.
     To resume sampling, pass a loader over the same data in the same order.
+    To resume scheduling, pass a scheduler of the saved type bound to the optimizer.
     """
     if restore_rng is None:
         restore_rng = optimizer is not None
@@ -112,10 +123,12 @@ def load_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer
         checkpoint = json.load(file, object_pairs_hook=_unique_keys)
     keys = ("version", "step", "model", "training")
     version = checkpoint.get("version") if isinstance(checkpoint, dict) else None
-    if version == _LOADER_VERSION:
+    if version == _SCHEDULER_VERSION:
+        keys += ("scheduler",)
+    if version == _LOADER_VERSION or (version == _SCHEDULER_VERSION and "loader" in checkpoint):
         keys += ("loader",)
     require_keys(checkpoint, keys, "checkpoint")
-    if type(version) is not int or version not in (_VERSION, _LOADER_VERSION):
+    if type(version) is not int or version not in (_VERSION, _LOADER_VERSION, _SCHEDULER_VERSION):
         raise ValueError("Unsupported checkpoint version")
     _check_step(checkpoint["step"])
 
@@ -136,12 +149,22 @@ def load_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer
         if "loader" not in checkpoint:
             raise ValueError("This checkpoint contains no data loader state")
         apply_loader = loader._prepare_state(checkpoint["loader"])
+    if scheduler is not None:
+        if scheduler.optimizer is not optimizer:
+            raise ValueError("Pass the optimizer associated with the scheduler")
+        if "scheduler" not in checkpoint:
+            raise ValueError("This checkpoint contains no scheduler state")
+        apply_scheduler = scheduler._prepare_state(
+            checkpoint["scheduler"], optimizer_lr=training["optimizer"]["lr"]
+        )
 
     apply_model()
     if optimizer is not None:
         apply_optimizer()
     if loader is not None:
         apply_loader()
+    if scheduler is not None:
+        apply_scheduler()
     if restore_rng:
         random.setstate(rng_state)
     return checkpoint["step"]

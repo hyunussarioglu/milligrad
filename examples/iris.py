@@ -56,20 +56,27 @@ def main():
     batches = mg.DataLoader(train, batch_size=16, shuffle=True, seed=42)
     validation = mg.DataLoader(valid, batch_size=16)
     model = make_model(train)
-    optimizer = mg.Adam(model.parameters(), lr=0.04)
+    optimizer = mg.AdamW(model.parameters(), lr=0.04, weight_decay=0.01)
+    epochs = 6
+    # Warm up over the first epoch, then anneal over the remaining five.
+    scheduler = mg.CosineAnnealingLR(
+        optimizer, warmup_steps=len(batches), T_max=(epochs - 1) * len(batches), eta_min=0.004
+    )
     criterion = mg.CrossEntropyLoss()
 
     print(f"Iris with {len(train)} training flowers, {len(valid)} validation flowers")
     print(f"{len(batches)} shuffled training batches per epoch")
     print("Epoch   Training loss   Validation loss   Validation accuracy")
-    for epoch in range(1, 7):
+    for epoch in range(1, epochs + 1):
         model.train()
         total_loss = 0.0
         for x, y in batches:
             optimizer.zero_grad()
             loss = criterion(model(x), y)
             loss.backward(retain_graph=False)
+            mg.clip_grad_norm_(model.parameters(), max_norm=1.0)
             optimizer.step()
+            scheduler.step()
             total_loss += loss.item() * y.size
         val_loss, accuracy = evaluate(model, validation)
         print(f"{epoch:5d}   {total_loss / len(train):13.4f}   {val_loss:15.4f}   {accuracy:19.1%}")

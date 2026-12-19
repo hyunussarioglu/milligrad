@@ -4,22 +4,16 @@ Optimizers for Milligrad.
 Implements common optimization algorithms:
 - SGD: Stochastic Gradient Descent with optional momentum
 - Adam: Adaptive Moment Estimation
+- AdamW: Adam with decoupled weight decay
 """
 
 import math
 from itertools import product
 from typing import Callable, Iterable, Tuple
 
-from milligrad._state import finite_number, pack_tensor, require_keys, unpack_tensor
+from milligrad._state import finite_number, nonnegative, pack_tensor, require_keys, unpack_tensor
 from milligrad.engine import Tensor
 from milligrad.nn import _unique_parameters
-
-
-def _nonnegative(value, name: str) -> float:
-    value = finite_number(value, name)
-    if value < 0:
-        raise ValueError(f"{name} must be nonnegative")
-    return value
 
 
 def _check_state(state, kind: str, fields: set[str]) -> None:
@@ -28,11 +22,25 @@ def _check_state(state, kind: str, fields: set[str]) -> None:
     require_keys(state, {"type", "lr"} | fields, f"{kind} optimizer state")
 
 
+def _parameters_with_grad(params: Iterable[Tensor]) -> list[Tensor]:
+    """Check all gradient shapes before writing any weights, counters or buffers."""
+    active = []
+    for p in params:
+        if not isinstance(p, Tensor):
+            raise TypeError("Expected a Tensor or an iterable of Tensors")
+        if p.grad is None:
+            continue
+        if not isinstance(p.grad, Tensor):
+            raise TypeError("Expected a Tensor gradient")
+        if p.grad.shape != p.shape:
+            raise ValueError(f"Expected gradient shape {p.shape}, got {p.grad.shape}")
+        active.append(p)
+    return active
+
+
 def _step_indices(p: Tensor) -> Iterable[tuple[int, int, int]]:
     """Map each dense optimizer slot to the parameter and gradient storage indices."""
     grad = p.grad
-    if grad.shape != p.shape:
-        raise ValueError(f"Expected gradient shape {p.shape}, got {grad.shape}")
     if p.is_contiguous() and grad.is_contiguous():
         n = p.size
         yield from zip(range(n), range(p.offset, p.offset + n), range(grad.offset, grad.offset + n))
@@ -122,15 +130,15 @@ class SGD(Optimizer):
     def state_dict(self) -> dict:
         return {
             "type": "SGD",
-            "lr": _nonnegative(self.lr, "lr"),
-            "momentum": _nonnegative(self.momentum, "momentum"),
+            "lr": nonnegative(self.lr, "lr"),
+            "momentum": nonnegative(self.momentum, "momentum"),
             "velocities": self._pack_buffers(self.velocities, "velocities"),
         }
 
     def _prepare_state(self, state: dict) -> Callable[[], None]:
         _check_state(state, "SGD", {"momentum", "velocities"})
-        lr = _nonnegative(state["lr"], "lr")
-        momentum = _nonnegative(state["momentum"], "momentum")
+        lr = nonnegative(state["lr"], "lr")
+        momentum = nonnegative(state["momentum"], "momentum")
         velocities = self._unpack_buffers(state["velocities"], "velocities")
 
         def commit():
@@ -140,10 +148,7 @@ class SGD(Optimizer):
 
     def step(self) -> None:
         """Perform one optimization step."""
-        for p in self.params:
-            if p.grad is None: 
-                continue
-
+        for p in _parameters_with_grad(self.params):
             v = self.velocities[id(p)]
             
             # Update velocity: v = momentum * v + grad
@@ -170,6 +175,8 @@ class Adam(Optimizer):
     - Kingma & Ba, "Adam: A Method for Stochastic Optimization" (2014)
     """
     
+    _fields = {"betas", "eps", "t", "m", "v"}
+
     def __init__(self, params: Iterable[Tensor], lr: float = 0.001, betas: Tuple[float, float] = (0.9, 0.999), eps: float = 1e-8) -> None:
         """
         Initialize Adam optimizer.
@@ -180,10 +187,10 @@ class Adam(Optimizer):
             betas: Exponential decay rates for 1st and 2nd moments (default: (0.9, 0.999))
             eps: Small constant for numerical stability (default: 1e-8)
         """
-        super().__init__(params, lr)
-        self.betas = betas
-        self.eps = eps
-        self.t = 0  # Time step
+        super().__init__(params, nonnegative(lr, "lr"))
+        self.betas, self.eps, self.t = self._settings(betas, eps, 0)
+        # t counts step() calls. Bias correction counts updates to each parameter.
+        self.steps = {id(p): 0 for p in self.params}
         # Initialize 1st moment (mean) estimates
         self.m = {id(p): Tensor.zeros(p.shape) for p in self.params}
         # Initialize 2nd moment (variance) estimates
@@ -208,64 +215,116 @@ class Adam(Optimizer):
         if any(min(record["data"], default=0) < 0 for record in records):
             raise ValueError("Adam second moments (v) must be nonnegative")
 
-    def state_dict(self) -> dict:
+    def _check_steps(self, steps, t: int) -> None:
+        if not isinstance(steps, list) or len(steps) != len(self.params):
+            raise ValueError("steps must contain one update count per parameter")
+        if any(type(n) is not int or not 0 <= n <= t for n in steps):
+            raise ValueError("steps must be integers between 0 and t")
+
+    def _adam_state(self) -> dict:
         betas, eps, t = self._settings(self.betas, self.eps, self.t)
-        lr = _nonnegative(self.lr, "lr")
+        lr = nonnegative(self.lr, "lr")
+        steps = [self.steps.get(id(p)) for p in self.params]
+        self._check_steps(steps, t)
         v = self._pack_buffers(self.v, "v")
         self._check_variance(v)
         return {
-            "type": "Adam",
             "lr": lr,
             "betas": list(betas),
             "eps": eps,
             "t": t,
+            "steps": steps,
             "m": self._pack_buffers(self.m, "m"),
             "v": v,
         }
 
+    def state_dict(self) -> dict:
+        state = self._adam_state()
+        # Preserve the original Adam format when every parameter updated each time.
+        if all(n == self.t for n in state["steps"]):
+            del state["steps"]
+        return {"type": "Adam", **state}
+
     def _prepare_state(self, state: dict) -> Callable[[], None]:
-        _check_state(state, "Adam", {"betas", "eps", "t", "m", "v"})
-        lr = _nonnegative(state["lr"], "lr")
+        extra = {"steps"} if isinstance(state, dict) and "steps" in state else set()
+        _check_state(state, "Adam", self._fields | extra)
+        return self._prepare_adam(state)
+
+    def _prepare_adam(self, state: dict) -> Callable[[], None]:
+        lr = nonnegative(state["lr"], "lr")
         if not isinstance(state["betas"], list):
             raise ValueError("betas must be a list")
         betas, eps, t = self._settings(state["betas"], state["eps"], state["t"])
+        counts = state.get("steps", [t] * len(self.params))
+        self._check_steps(counts, t)
+        steps = {id(p): n for p, n in zip(self.params, counts)}
         m = self._unpack_buffers(state["m"], "m")
         v = self._unpack_buffers(state["v"], "v")
         self._check_variance(state["v"])
 
         def commit():
             self.lr, self.betas, self.eps, self.t = lr, betas, eps, t
-            self.m, self.v = m, v
+            self.steps, self.m, self.v = steps, m, v
 
         return commit
 
     def step(self) -> None:
         """Perform one optimization step."""
+        self._step(weight_decay=0.0)
+
+    def _step(self, weight_decay: float) -> None:
+        active = _parameters_with_grad(self.params)
         self.t += 1
         b1, b2 = self.betas
-        
-        for p in self.params:
-            if p.grad is None: 
-                continue
+        decay = 1 - self.lr * weight_decay
 
-            m = self.m[id(p)]
-            v = self.v[id(p)]
+        for p in active:
+            key = id(p)
+            self.steps[key] += 1
+            step = self.steps[key]
+            correction1, correction2 = 1 - b1 ** step, 1 - b2 ** step
+            m, v = self.m[key], self.v[key]
 
-            # Update each element
             for i, p_idx, grad_idx in _step_indices(p):
                 g = p.grad.storage[grad_idx]
-
-                # Update biased 1st moment estimate
                 m.storage[i] = b1 * m.storage[i] + (1 - b1) * g
+                # The weighted square can fit even when g * g overflows.
+                square = g * g
+                weighted = (1 - b2) * g * g if math.isinf(square) else (1 - b2) * square
+                v.storage[i] = b2 * v.storage[i] + weighted
+                m_hat = m.storage[i] / correction1
+                v_hat = v.storage[i] / correction2
+                # Take the root before bias correction if the quotient overflowed.
+                rms = (math.sqrt(v.storage[i]) / math.sqrt(correction2)
+                       if math.isinf(v_hat) else math.sqrt(v_hat))
+                # AdamW shrinks the weight independently of the gradient moments.
+                update = self.lr * m_hat / (rms + self.eps)
+                p.storage[p_idx] = p.storage[p_idx] * decay - update
 
-                # Update biased 2nd moment estimate
-                v.storage[i] = b2 * v.storage[i] + (1 - b2) * (g * g)
 
-                # Compute bias-corrected 1st moment estimate
-                m_hat = m.storage[i] / (1 - b1 ** self.t)
-                
-                # Compute bias-corrected 2nd moment estimate
-                v_hat = v.storage[i] / (1 - b2 ** self.t)
+class AdamW(Adam):
+    """Adam with decoupled weight decay on parameters that received gradients."""
 
-                # Update parameter
-                p.storage[p_idx] -= self.lr * m_hat / (math.sqrt(v_hat) + self.eps)
+    def __init__(self, params: Iterable[Tensor], lr: float = 0.001,
+                 betas: Tuple[float, float] = (0.9, 0.999), eps: float = 1e-8,
+                 weight_decay: float = 0.01) -> None:
+        super().__init__(params, lr, betas, eps)
+        self.weight_decay = nonnegative(weight_decay, "weight_decay")
+
+    def step(self) -> None:
+        self._step(self.weight_decay)
+
+    def state_dict(self) -> dict:
+        decay = nonnegative(self.weight_decay, "weight_decay")
+        return {"type": "AdamW", **self._adam_state(), "weight_decay": decay}
+
+    def _prepare_state(self, state: dict) -> Callable[[], None]:
+        _check_state(state, "AdamW", self._fields | {"steps", "weight_decay"})
+        decay = nonnegative(state["weight_decay"], "weight_decay")
+        apply_adam = self._prepare_adam(state)
+
+        def commit():
+            apply_adam()
+            self.weight_decay = decay
+
+        return commit
