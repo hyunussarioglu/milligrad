@@ -4,6 +4,7 @@ Neural Network modules for Milligrad.
 Provides high-level components for building neural networks:
 - Module: Base class for all layers
 - Linear: Fully connected layer
+- Conv2d, MaxPool2d and AvgPool2d for images
 - Sequential: Container for stacking layers
 - Embedding, LayerNorm and Dropout for sequence models
 - MultiHeadAttention and TransformerEncoderBlock for processing token sequences
@@ -16,6 +17,9 @@ from collections import Counter
 from itertools import product
 from typing import Any, Callable, Iterable, List
 
+from milligrad._convolution import _conv2d
+from milligrad._pooling import _pool2d, _pool_settings
+from milligrad._spatial import _pair
 from milligrad._state import pack_tensor, require_keys, unpack_tensor
 from milligrad.engine import Tensor
 
@@ -185,6 +189,48 @@ class Embedding(Module):
         return out._record('Embedding', (weight,), _backward)
 
 
+class Conv2d(Module):
+    """Apply learned 2D filters to CHW or NCHW images, with optional zero padding.
+
+    Weights have shape (out_channels, in_channels // groups, kernel_h, kernel_w).
+    Each group maps its own block of input channels to a block of output channels.
+    """
+
+    def __init__(self, in_channels: int, out_channels: int, kernel_size: int | tuple[int, int],
+                 stride: int | tuple[int, int] = 1, padding: int | tuple[int, int] = 0,
+                 dilation: int | tuple[int, int] = 1, groups: int = 1, bias: bool = True) -> None:
+        super().__init__()
+        if any(type(n) is not int or n <= 0 for n in (in_channels, out_channels, groups)):
+            raise ValueError("in_channels, out_channels and groups must be positive integers")
+        if in_channels % groups or out_channels % groups:
+            raise ValueError("groups must divide in_channels and out_channels")
+        if not isinstance(bias, bool):
+            raise TypeError("bias must be a boolean")
+        self.in_channels, self.out_channels, self.groups = in_channels, out_channels, groups
+        self.kernel_size = _pair(kernel_size, "kernel_size")
+        self.stride = _pair(stride, "stride")
+        self.padding = _pair(padding, "padding", allow_zero=True)
+        self.dilation = _pair(dilation, "dilation")
+
+        shape = (out_channels, in_channels // groups, *self.kernel_size)
+        bound = 1.0 / math.sqrt(math.prod(shape[1:]))
+        self.weight = Tensor.uniform(shape, -bound, bound)
+        self.weight.requires_grad = True
+        self.bias = None
+        if bias:
+            self.bias = Tensor.zeros((out_channels,))
+            self.bias.requires_grad = True
+
+    def parameters(self) -> List[Tensor]:
+        return [self.weight] if self.bias is None else [self.weight, self.bias]
+
+    def forward(self, x: Tensor) -> Tensor:
+        out = _conv2d(x, self.weight, self.stride, self.padding, self.dilation, self.groups)
+        if self.bias is not None:
+            out = out + self.bias.reshape((self.out_channels, 1, 1))
+        return out
+
+
 class Linear(Module):
     """
     Fully connected (dense) layer: y = xW + b
@@ -234,6 +280,36 @@ class Sequential(Module):
         return _unique_parameters(
             p for layer in self.layers if hasattr(layer, 'parameters') for p in layer.parameters()
         )
+
+
+class MaxPool2d(Module):
+    """Pool each image channel by its first maximum, ignoring padded positions."""
+
+    def __init__(self, kernel_size: int | tuple[int, int], stride: int | tuple[int, int] | None = None,
+                 padding: int | tuple[int, int] = 0, dilation: int | tuple[int, int] = 1) -> None:
+        super().__init__()
+        self.kernel_size, self.stride, self.padding = _pool_settings(kernel_size, stride, padding)
+        self.dilation = _pair(dilation, "dilation")
+
+    def forward(self, x: Tensor) -> Tensor:
+        return _pool2d(x, self.kernel_size, self.stride, self.padding,
+                       maximum=True, dilation=self.dilation)
+
+
+class AvgPool2d(Module):
+    """Average each channel over spatial windows, counting padded zeros by default."""
+
+    def __init__(self, kernel_size: int | tuple[int, int], stride: int | tuple[int, int] | None = None,
+                 padding: int | tuple[int, int] = 0, count_include_pad: bool = True) -> None:
+        super().__init__()
+        self.kernel_size, self.stride, self.padding = _pool_settings(kernel_size, stride, padding)
+        if not isinstance(count_include_pad, bool):
+            raise TypeError("count_include_pad must be a boolean")
+        self.count_include_pad = count_include_pad
+
+    def forward(self, x: Tensor) -> Tensor:
+        return _pool2d(x, self.kernel_size, self.stride, self.padding,
+                       maximum=False, count_include_pad=self.count_include_pad)
 
 
 class Dropout(Module):
