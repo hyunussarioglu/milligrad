@@ -6,9 +6,10 @@ with Python 3.10 or newer and has no required third-party dependencies.
 
 ## Installation
 
-For a published release, install the library in a virtual environment with
-`python -m pip install stdgrad`. To work through the examples with the
-bundled datasets, follow the
+For a production release on PyPI, run `python -m pip install stdgrad` in a
+virtual environment. If you are testing the candidate on TestPyPI, follow
+the [TestPyPI installation instructions](https://github.com/hyunussarioglu/stdgrad#try-the-010-wheel).
+For examples with the bundled datasets, follow the
 [source checkout instructions](https://github.com/hyunussarioglu/stdgrad#installation).
 
 ## Differentiate a batch

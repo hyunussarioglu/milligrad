@@ -3,7 +3,9 @@
 This file tracks user-visible changes. See the [release guide](docs/releasing.md)
 for versioning and the steps to build and verify a distribution.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-20)
+
+This date marks preparation of the 0.1.0 candidate for the TestPyPI rehearsal.
 
 StdGrad's first release brings tensor operations, reverse-mode automatic
 differentiation and neural network training together in pure Python.

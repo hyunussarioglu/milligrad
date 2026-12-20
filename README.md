@@ -10,9 +10,9 @@ to multidimensional tensors, broadcasting and batched neural networks.
 
 ## Installation
 
-Version 0.1.0 is in preparation. To run the examples, use a source
-checkout in a fresh virtual environment. It includes the datasets and
-tutorial.
+To run the examples, install from a source checkout in a fresh virtual
+environment. The checkout includes the datasets and tutorial. To test
+the packaged library, see [Try the 0.1.0 wheel](#try-the-010-wheel).
 
 ```bash
 git clone https://github.com/hyunussarioglu/stdgrad.git
@@ -30,16 +30,30 @@ The data is included in the checkout, so training works offline.
 
 ### Try the 0.1.0 wheel
 
-If you have the [local build](docs/releasing.md#build-and-verify), install
-the wheel in a separate virtual environment. The wheel contains just the
-library. Run these commands from the directory containing `dist/`.
+The wheel contains just the library. In a fresh virtual environment,
+choose one of the following installation methods.
+
+For a [local build](docs/releasing.md#build-and-verify), run this from
+the directory containing `dist/`.
 
 ```bash
 python -m pip install --no-deps ./dist/stdgrad-0.1.0-py3-none-any.whl
+```
+
+After the [TestPyPI rehearsal](docs/releasing.md#rehearse-and-promote)
+passes verification, install the same version from the testing index with
+
+```bash
+python -m pip --isolated install --no-cache-dir --no-deps --only-binary=:all: --index-url https://test.pypi.org/simple/ "stdgrad==0.1.0"
+```
+
+Check the installed version from either source.
+
+```bash
 python -I -c "import stdgrad as sg; print(sg.__version__)"
 ```
 
-The second command should print `0.1.0`. Isolated mode keeps the checkout
+The command should print `0.1.0`. Isolated mode keeps the checkout
 off Python's import path so the command exercises the installed package.
 
 ### Try the notebook
