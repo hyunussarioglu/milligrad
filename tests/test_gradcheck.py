@@ -6,7 +6,7 @@ from itertools import product
 
 import pytest
 
-from milligrad import (
+from stdgrad import (
     AvgPool2d, BatchNorm2d, Conv2d, CrossEntropyLoss, Embedding, Flatten, LayerNorm, MaxPool2d, Tensor,
     TransformerEncoderBlock, scaled_dot_product_attention,
 )

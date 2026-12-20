@@ -2,7 +2,7 @@
 
 import pytest
 
-from milligrad import Tensor
+from stdgrad import Tensor
 
 
 def test_max_over_broadcast_copies_preserves_scalar_gradient():

@@ -4,8 +4,8 @@ import math
 
 import pytest
 
-from milligrad.engine import Tensor
-from milligrad.nn import LayerNorm
+from stdgrad.engine import Tensor
+from stdgrad.nn import LayerNorm
 
 
 def test_affine_values_and_shared_parameter_gradients():

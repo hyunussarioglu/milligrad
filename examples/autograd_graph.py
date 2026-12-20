@@ -1,6 +1,6 @@
 """Print a computation graph. Pipe the output to dot -Tsvg -o graph.svg."""
 
-from milligrad import Tensor, to_dot
+from stdgrad import Tensor, to_dot
 
 
 def main():

@@ -1,5 +1,5 @@
 """
-Milligrad: A tensor-based autograd engine
+StdGrad: A tensor-based autograd engine
 Extends Micrograd with n-dimensional tensor support, broadcasting, and optimizers.
 
 References:
@@ -15,7 +15,7 @@ from functools import reduce
 import operator
 from typing import Any, Tuple, Optional, Callable, Iterable, List, Union
 
-from milligrad.grad_mode import is_grad_enabled, no_grad
+from stdgrad.grad_mode import is_grad_enabled, no_grad
 
 
 # --- 1. Core Utilities ---
@@ -457,7 +457,7 @@ class Tensor:
                 new_strides.append(stride * step)
                 new_offset += start * stride
             else:
-                raise TypeError("Advanced indexing not supported in Milligrad")
+                raise TypeError("Advanced indexing not supported in StdGrad")
 
         # Append remaining dimensions
         for i in range(len(idx), self.ndim):

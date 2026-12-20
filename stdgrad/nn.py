@@ -1,5 +1,5 @@
 """
-Neural Network modules for Milligrad.
+Neural Network modules for StdGrad.
 
 Provides high-level components for building neural networks:
 - Module: Base class for all layers
@@ -17,11 +17,11 @@ from collections import Counter
 from itertools import product
 from typing import Any, Callable, Iterable, List
 
-from milligrad._convolution import _conv2d
-from milligrad._pooling import _pool2d, _pool_settings
-from milligrad._spatial import _pair
-from milligrad._state import finite_number, pack_tensor, require_keys, unpack_tensor
-from milligrad.engine import Tensor
+from stdgrad._convolution import _conv2d
+from stdgrad._pooling import _pool2d, _pool_settings
+from stdgrad._spatial import _pair
+from stdgrad._state import finite_number, pack_tensor, require_keys, unpack_tensor
+from stdgrad.engine import Tensor
 
 
 def _unique_parameters(params: Iterable[Tensor]) -> List[Tensor]:

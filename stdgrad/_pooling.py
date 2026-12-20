@@ -2,9 +2,9 @@
 
 import math
 
-from milligrad._spatial import _image_shape, _pair, _windows
-from milligrad.engine import Storage, Tensor
-from milligrad.grad_mode import is_grad_enabled
+from stdgrad._spatial import _image_shape, _pair, _windows
+from stdgrad.engine import Storage, Tensor
+from stdgrad.grad_mode import is_grad_enabled
 
 
 def _pool_settings(kernel_size, stride, padding):

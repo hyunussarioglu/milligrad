@@ -4,8 +4,8 @@ import math
 
 import pytest
 
-from milligrad import Tensor, no_grad
-from milligrad.nn import Conv2d
+from stdgrad import Tensor, no_grad
+from stdgrad.nn import Conv2d
 
 
 def test_unbatched_cross_correlation_and_overlapping_input_gradients():

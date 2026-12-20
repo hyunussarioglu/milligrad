@@ -4,19 +4,19 @@ import math
 from pathlib import Path
 from typing import Callable, Iterable
 
-from milligrad._state import finite_number, nonnegative, require_keys
-from milligrad.checkpoint import (
+from stdgrad._state import finite_number, nonnegative, require_keys
+from stdgrad.checkpoint import (
     _FIT_VERSION, _checkpoint_data, _read_checkpoint, _restore_checkpoint, _write_checkpoint,
 )
-from milligrad.clip import clip_grad_norm_
-from milligrad.data import DataLoader
-from milligrad.engine import Tensor
-from milligrad.grad_mode import is_grad_enabled, no_grad
-from milligrad.losses import CrossEntropyLoss
-from milligrad.lr_scheduler import LRScheduler
-from milligrad.metrics import ClassificationMetrics
-from milligrad.nn import Module
-from milligrad.optim import Optimizer, _parameters_with_grad
+from stdgrad.clip import clip_grad_norm_
+from stdgrad.data import DataLoader
+from stdgrad.engine import Tensor
+from stdgrad.grad_mode import is_grad_enabled, no_grad
+from stdgrad.losses import CrossEntropyLoss
+from stdgrad.lr_scheduler import LRScheduler
+from stdgrad.metrics import ClassificationMetrics
+from stdgrad.nn import Module
+from stdgrad.optim import Optimizer, _parameters_with_grad
 
 
 def _classification(criterion, classification):

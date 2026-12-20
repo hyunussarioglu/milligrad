@@ -1,5 +1,5 @@
 """
-Unit tests for Milligrad engine.
+Unit tests for StdGrad engine.
 
 Requires PyTorch for numerical validation of gradients.
 Run with: python -m pytest tests/
@@ -15,7 +15,7 @@ class TestTensor:
     
     def test_tensor_creation(self):
         """Test various tensor creation methods."""
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
         
         # From list
         t = Tensor([[1, 2], [3, 4]])
@@ -34,7 +34,7 @@ class TestTensor:
     
     def test_reshape(self):
         """Test reshape operation."""
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
         
         t = Tensor([1, 2, 3, 4, 5, 6], (2, 3))
         t_reshaped = t.reshape((3, 2))
@@ -45,7 +45,7 @@ class TestTensor:
     
     def test_transpose(self):
         """Test transpose operation."""
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
         
         t = Tensor([[1, 2, 3], [4, 5, 6]], (2, 3))
         t_t = t.transpose(0, 1)
@@ -53,7 +53,7 @@ class TestTensor:
     
     def test_slicing(self):
         """Test tensor slicing."""
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
         
         t = Tensor([[1, 2, 3], [4, 5, 6], [7, 8, 9]], (3, 3))
         
@@ -72,7 +72,7 @@ class TestTensor:
     
     def test_broadcasting_shapes(self):
         """Test broadcasting shape computation."""
-        from milligrad.engine import broadcast_shapes
+        from stdgrad.engine import broadcast_shapes
         
         # Same shapes
         assert broadcast_shapes((3,), (3,)) == (3,)
@@ -89,7 +89,7 @@ class TestTensor:
     
     def test_addition(self):
         """Test tensor addition with broadcasting."""
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
         
         a = Tensor([[1, 2], [3, 4]], (2, 2))
         b = Tensor([[5, 6], [7, 8]], (2, 2))
@@ -100,7 +100,7 @@ class TestTensor:
     
     def test_multiplication(self):
         """Test tensor multiplication."""
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
         
         a = Tensor([[1, 2], [3, 4]], (2, 2))
         b = Tensor([[2, 2], [2, 2]], (2, 2))
@@ -111,7 +111,7 @@ class TestTensor:
     
     def test_matmul(self):
         """Test matrix multiplication."""
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
         
         a = Tensor([[1, 2], [3, 4]], (2, 2))
         b = Tensor([[5, 6], [7, 8]], (2, 2))
@@ -122,7 +122,7 @@ class TestTensor:
     
     def test_sum(self):
         """Test tensor sum."""
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
         
         t = Tensor([[1, 2], [3, 4]], (2, 2))
         
@@ -139,7 +139,7 @@ class TestTensor:
     
     def test_activations(self):
         """Test activation functions."""
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
         
         # ReLU
         t = Tensor([[-1, 0, 1], [2, -3, 4]], (2, 3))
@@ -163,7 +163,7 @@ class TestAutograd:
     
     def test_simple_backward(self):
         """Test backpropagation on simple graph."""
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
         
         a = Tensor([[2.0]], (1, 1))
         a.requires_grad = True
@@ -180,8 +180,8 @@ class TestAutograd:
     
     def test_linear_backward(self):
         """Test gradient through linear layer."""
-        from milligrad.engine import Tensor
-        from milligrad.nn import Linear
+        from stdgrad.engine import Tensor
+        from stdgrad.nn import Linear
         
         random.seed(42)
         
@@ -201,8 +201,8 @@ class TestNeuralNetwork:
     
     def test_linear_layer(self):
         """Test Linear layer."""
-        from milligrad.engine import Tensor
-        from milligrad.nn import Linear
+        from stdgrad.engine import Tensor
+        from stdgrad.nn import Linear
         
         random.seed(42)
         linear = Linear(3, 2)
@@ -215,8 +215,8 @@ class TestNeuralNetwork:
     
     def test_sequential(self):
         """Test Sequential container."""
-        from milligrad.engine import Tensor
-        from milligrad.nn import Sequential, Linear, ReLU
+        from stdgrad.engine import Tensor
+        from stdgrad.nn import Sequential, Linear, ReLU
         
         random.seed(42)
         model = Sequential(
@@ -237,8 +237,8 @@ class TestOptimizers:
     
     def test_sgd_step(self):
         """Test SGD optimizer step."""
-        from milligrad.engine import Tensor
-        from milligrad.optim import SGD
+        from stdgrad.engine import Tensor
+        from stdgrad.optim import SGD
         
         random.seed(42)
         
@@ -255,8 +255,8 @@ class TestOptimizers:
     
     def test_adam_step(self):
         """Test Adam optimizer step."""
-        from milligrad.engine import Tensor
-        from milligrad.optim import Adam
+        from stdgrad.engine import Tensor
+        from stdgrad.optim import Adam
         
         random.seed(42)
         
@@ -276,8 +276,8 @@ class TestLosses:
     
     def test_mse_loss(self):
         """Test MSE loss."""
-        from milligrad.engine import Tensor
-        from milligrad.losses import MSELoss
+        from stdgrad.engine import Tensor
+        from stdgrad.losses import MSELoss
         
         pred = Tensor([[1.0, 2.0], [3.0, 4.0]], (2, 2))
         target = Tensor([[1.0, 2.0], [3.0, 4.0]], (2, 2))
@@ -289,8 +289,8 @@ class TestLosses:
     
     def test_crossentropy_loss(self):
         """Test Cross-Entropy loss."""
-        from milligrad.engine import Tensor
-        from milligrad.losses import CrossEntropyLoss
+        from stdgrad.engine import Tensor
+        from stdgrad.losses import CrossEntropyLoss
         
         # logits: 2 samples, 3 classes
         logits = Tensor([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], (2, 3))
@@ -307,12 +307,12 @@ class TestGradientAccuracy:
     """Test gradient accuracy against PyTorch (if available)."""
     
     def test_against_pytorch(self):
-        """Validate Milligrad gradients against PyTorch."""
+        """Validate StdGrad gradients against PyTorch."""
         pytest.importorskip("torch")
         
         import torch
-        from milligrad.engine import Tensor as MGTensor
-        from milligrad.engine import broadcast_shapes
+        from stdgrad.engine import Tensor as MGTensor
+        from stdgrad.engine import broadcast_shapes
         
         random.seed(42)
         torch.manual_seed(42)
@@ -320,11 +320,11 @@ class TestGradientAccuracy:
         # Create simple computation in both frameworks
         data = [[1.0, 2.0], [3.0, 4.0]]
         
-        # Milligrad
-        mg_x = MGTensor(data)
-        mg_x.requires_grad = True
-        mg_y = (mg_x ** 2).sum()
-        mg_y.backward()
+        # StdGrad
+        sg_x = MGTensor(data)
+        sg_x.requires_grad = True
+        sg_y = (sg_x ** 2).sum()
+        sg_y.backward()
         
         # PyTorch
         pt_x = torch.tensor(data, requires_grad=True)
@@ -332,17 +332,17 @@ class TestGradientAccuracy:
         pt_y.backward()
         
         # Compare gradients
-        mg_grad = mg_x.grad.to_list()
+        sg_grad = sg_x.grad.to_list()
         pt_grad = pt_x.grad.tolist()
         
-        for i in range(len(mg_grad)):
-            for j in range(len(mg_grad[i])):
-                assert abs(mg_grad[i][j] - pt_grad[i][j]) < 1e-5
+        for i in range(len(sg_grad)):
+            for j in range(len(sg_grad[i])):
+                assert abs(sg_grad[i][j] - pt_grad[i][j]) < 1e-5
 
 
 class TestEdgeCases:
     def test_zero_sized_tensor(self):
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
 
         t = Tensor([], (0, 3))
         assert t.shape == (0, 3)
@@ -352,7 +352,7 @@ class TestEdgeCases:
         assert t2.to_list() == [[], [], []]
 
     def test_broadcast_shape_mismatch(self):
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
 
         a = Tensor([[1], [2]])    # (2,1)
         b = Tensor([[1,2],[3,4],[5,6]]) # (3,2)
@@ -360,7 +360,7 @@ class TestEdgeCases:
             _ = a + b
 
     def test_division_by_zero(self):
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
 
         t = Tensor([1.0, 0.0, -2.0])
         result = t / 0.0
@@ -371,7 +371,7 @@ class TestEdgeCases:
         assert math.isinf(res[2]) or math.isnan(res[2])
 
     def test_log_of_zero_negative(self):
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
 
         t = Tensor([0.0, -1.0, 1.0])
         result = t.log()
@@ -381,7 +381,7 @@ class TestEdgeCases:
         assert not math.isnan(res[2])
 
     def test_high_dimensional(self):
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
 
         t = Tensor.ones((2,2,2,2,2))
         assert t.shape == (2,2,2,2,2)
@@ -389,21 +389,21 @@ class TestEdgeCases:
         assert sum_t.item() == 32.0
 
     def test_slice_out_of_bounds(self):
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
 
         t = Tensor([1,2,3])
         with pytest.raises(IndexError):
             _ = t[10]
 
     def test_backward_non_scalar(self):
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
 
         t = Tensor([[1.0, 2.0],[3.0, 4.0]])
         with pytest.raises(RuntimeError):
             t.backward()
 
     def test_matmul_shape_mismatch(self):
-        from milligrad.engine import Tensor
+        from stdgrad.engine import Tensor
 
         a = Tensor.ones((2,3))
         b = Tensor.ones((4,2))

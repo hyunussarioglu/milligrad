@@ -3,7 +3,7 @@
 import json
 from itertools import product
 
-from milligrad.engine import Tensor
+from stdgrad.engine import Tensor
 
 
 def _values(t: Tensor) -> str:
@@ -28,7 +28,7 @@ def to_dot(output: Tensor, *, names: dict[Tensor, str] | None = None) -> str:
         raise TypeError("output must be a Tensor")
     names = names or {}
     lines = [
-        "digraph milligrad {",
+        "digraph stdgrad {",
         "  rankdir=LR;",
         '  node [shape=box, style="rounded,filled", fontname="Helvetica", '
         'fontsize=11, color="#94a3b8", fontcolor="#0f172a"];',

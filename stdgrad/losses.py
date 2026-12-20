@@ -1,12 +1,12 @@
 """
-Loss functions for Milligrad.
+Loss functions for StdGrad.
 
 Provides common loss functions used in machine learning:
 - MSELoss: Mean squared error for regression
 - CrossEntropyLoss: Classification loss with numerical stability
 """
 
-from milligrad.engine import Tensor
+from stdgrad.engine import Tensor
 
 
 class MSELoss:

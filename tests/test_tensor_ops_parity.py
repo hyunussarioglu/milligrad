@@ -4,13 +4,13 @@ import operator
 
 import pytest
 
-import milligrad as mg
+import stdgrad as sg
 
 torch = pytest.importorskip("torch", minversion="2.0")
 
 
 def pair(values):
-    return mg.Tensor(values, requires_grad=True), torch.tensor(
+    return sg.Tensor(values, requires_grad=True), torch.tensor(
         values, dtype=torch.float64, requires_grad=True
     )
 
@@ -24,7 +24,7 @@ def check_gradients(actual, expected, *inputs):
     assert_close(actual, expected)
     # Distinct upstream weights reveal misplaced or incorrectly summed gradients.
     weights = torch.arange(1, expected.numel() + 1, dtype=torch.float64).reshape_as(expected)
-    (actual * mg.Tensor(weights.tolist())).sum().backward()
+    (actual * sg.Tensor(weights.tolist())).sum().backward()
     expected.backward(weights)
     for x, ref in inputs:
         assert_close(x.grad, ref.grad)
@@ -55,7 +55,7 @@ def test_argmax_picks_first_logical_index(axis, keepdim):
     x, ref = pair(TIES)
     indices = x.transpose(0, 1).argmax(axis=axis, keepdim=keepdim)
     expected = ref.transpose(0, 1).argmax(dim=axis, keepdim=keepdim)
-    assert isinstance(indices, mg.Tensor)
+    assert isinstance(indices, sg.Tensor)
     assert not indices.requires_grad and not indices._prev
     assert indices.shape == tuple(expected.shape)
     assert indices.to_list() == expected.tolist()

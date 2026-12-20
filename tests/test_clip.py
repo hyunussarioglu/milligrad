@@ -4,8 +4,8 @@ import math
 
 import pytest
 
-from milligrad.clip import clip_grad_norm_, clip_grad_value_
-from milligrad.engine import Tensor
+from stdgrad.clip import clip_grad_norm_, clip_grad_value_
+from stdgrad.engine import Tensor
 
 
 def parameter(grad):

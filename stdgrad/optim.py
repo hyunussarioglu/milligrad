@@ -1,5 +1,5 @@
 """
-Optimizers for Milligrad.
+Optimizers for StdGrad.
 
 Implements common optimization algorithms:
 - SGD: Stochastic Gradient Descent with optional momentum
@@ -11,9 +11,9 @@ import math
 from itertools import product
 from typing import Callable, Iterable, Tuple
 
-from milligrad._state import finite_number, nonnegative, pack_tensor, require_keys, unpack_tensor
-from milligrad.engine import Tensor
-from milligrad.nn import _unique_parameters
+from stdgrad._state import finite_number, nonnegative, pack_tensor, require_keys, unpack_tensor
+from stdgrad.engine import Tensor
+from stdgrad.nn import _unique_parameters
 
 
 def _check_state(state, kind: str, fields: set[str]) -> None:

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from milligrad import Linear, Module, Sequential, Tensor, TransformerEncoderBlock
+from stdgrad import Linear, Module, Sequential, Tensor, TransformerEncoderBlock
 
 
 def test_named_parameters_follow_nested_paths_and_parameter_order():

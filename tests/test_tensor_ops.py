@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from milligrad import Tensor, no_grad
+from stdgrad import Tensor, no_grad
 
 
 @pytest.mark.parametrize("op, divisor", [(Tensor.sum, 1), (Tensor.mean, 4)])

@@ -20,10 +20,31 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.python }}
-      - name: Install Milligrad and pytest
+      - name: Install StdGrad and pytest
         run: python -m pip install . pytest
       - name: Install CPU PyTorch for the reference comparison
         if: matrix.python == '3.12'
         run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Run tests
         run: python -m pytest tests/ -q -rs
+
+  distribution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Install release and notebook tools
+        run: python -m pip install ".[release,notebook]"
+      - name: Build the source archive and wheel, then check metadata
+        run: |
+          python -m build
+          python -m twine check --strict dist/*
+      - name: Test both distributions outside the checkout
+        run: python scripts/check_dist.py
+      - name: Execute the tutorial in a fresh kernel
+        run: jupyter nbconvert --to notebook --execute examples/notebook_tutorial.ipynb --output-dir "$RUNNER_TEMP"

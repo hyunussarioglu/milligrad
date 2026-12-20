@@ -6,7 +6,7 @@ import random
 
 import pytest
 
-from milligrad import Adam, Linear, Sequential, SGD, Tensor, load_checkpoint, save_checkpoint
+from stdgrad import Adam, Linear, Sequential, SGD, Tensor, load_checkpoint, save_checkpoint
 
 
 def test_weights_only_file_and_shared_layers(tmp_path):

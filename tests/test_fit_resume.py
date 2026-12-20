@@ -5,7 +5,7 @@ import random
 
 import pytest
 
-import milligrad as mg
+import stdgrad as sg
 
 
 @pytest.fixture(autouse=True)
@@ -19,15 +19,15 @@ def local_random_state():
 
 def make_run(seed):
     random.seed(seed)
-    x = mg.Tensor([[i / 10, i % 3] for i in range(12)])
-    y = mg.Tensor([i % 2 for i in range(12)])
-    train = mg.DataLoader(mg.TensorDataset(x[:7], y[:7]), 3, shuffle=True, seed=seed)
-    valid = mg.DataLoader(mg.TensorDataset(x[7:], y[7:]), 2, shuffle=True, seed=seed + 1)
-    model = mg.Sequential(mg.Linear(2, 4), mg.Tanh(), mg.Dropout(0.4), mg.Linear(4, 2))
-    optimizer = mg.AdamW(model.parameters(), lr=0.03)
-    scheduler = mg.StepLR(optimizer, step_size=2, gamma=0.7, warmup_steps=1)
+    x = sg.Tensor([[i / 10, i % 3] for i in range(12)])
+    y = sg.Tensor([i % 2 for i in range(12)])
+    train = sg.DataLoader(sg.TensorDataset(x[:7], y[:7]), 3, shuffle=True, seed=seed)
+    valid = sg.DataLoader(sg.TensorDataset(x[7:], y[7:]), 2, shuffle=True, seed=seed + 1)
+    model = sg.Sequential(sg.Linear(2, 4), sg.Tanh(), sg.Dropout(0.4), sg.Linear(4, 2))
+    optimizer = sg.AdamW(model.parameters(), lr=0.03)
+    scheduler = sg.StepLR(optimizer, step_size=2, gamma=0.7, warmup_steps=1)
     return dict(model=model, train_loader=train, optimizer=optimizer,
-                criterion=mg.CrossEntropyLoss(), val_loader=valid, scheduler=scheduler)
+                criterion=sg.CrossEntropyLoss(), val_loader=valid, scheduler=scheduler)
 
 
 def snapshot(run):
@@ -42,16 +42,16 @@ def test_fit_resume_matches_uninterrupted_run(tmp_path, interval, patience):
     options = dict(scheduler_interval=interval, max_grad_norm=0.15,
                    patience=patience, min_delta=10.0 if patience else 0.0)
     reference = make_run(1)
-    expected = mg.fit(**reference, epochs=4, **options)
+    expected = sg.fit(**reference, epochs=4, **options)
     final = snapshot(reference)
 
     path = tmp_path / "latest.json"
     best = tmp_path / "best.json"
-    first = mg.fit(**make_run(1), epochs=2, checkpoint_path=path, best_path=best, **options)
+    first = sg.fit(**make_run(1), epochs=2, checkpoint_path=path, best_path=best, **options)
     assert not first.stopped_early and first.best_epoch == 2
     saved_best = best.read_bytes()
     fresh = make_run(99)
-    resumed = mg.fit(**fresh, epochs=2, resume_from=path, checkpoint_path=path,
+    resumed = sg.fit(**fresh, epochs=2, resume_from=path, checkpoint_path=path,
                      best_path=best, **options)
 
     completed = 3 if patience else 4
@@ -72,7 +72,7 @@ def test_fit_resume_matches_uninterrupted_run(tmp_path, interval, patience):
 ])
 def test_invalid_fit_resume_is_atomic(tmp_path, damage):
     path = tmp_path / "latest.json"
-    mg.fit(**make_run(17), epochs=2, checkpoint_path=path)
+    sg.fit(**make_run(17), epochs=2, checkpoint_path=path)
     doc = json.loads(path.read_text(encoding="utf-8"))
     target = make_run(99)
     options = target.copy()
@@ -97,10 +97,10 @@ def test_invalid_fit_resume_is_atomic(tmp_path, damage):
     path.write_text(json.dumps(doc), encoding="utf-8")
 
     param = target["model"].parameters()[0]
-    grad = param.grad = mg.Tensor.ones(param.shape)
+    grad = param.grad = sg.Tensor.ones(param.shape)
     version = param.storage.version
     before = snapshot(target)
     with pytest.raises(ValueError):
-        mg.fit(**options, epochs=1, resume_from=path)
+        sg.fit(**options, epochs=1, resume_from=path)
     assert snapshot(target) == before
     assert param.storage.version == version and param.grad is grad

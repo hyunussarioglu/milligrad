@@ -2,7 +2,7 @@
 
 import pytest
 
-from milligrad.engine import Tensor
+from stdgrad.engine import Tensor
 
 
 @pytest.mark.parametrize("index", [slice(None, None, -1), slice(5, 0, -2), slice(1, 4, -1)])

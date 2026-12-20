@@ -9,7 +9,7 @@ from statistics import median
 from timeit import Timer
 import tracemalloc
 
-from milligrad import Tensor
+from stdgrad import Tensor
 
 
 def cases():

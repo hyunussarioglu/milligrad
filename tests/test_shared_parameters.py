@@ -2,7 +2,7 @@
 
 import pytest
 
-from milligrad import Adam, Linear, SGD, Sequential, Tensor
+from stdgrad import Adam, Linear, SGD, Sequential, Tensor
 
 
 def test_reused_layer_accumulates_gradients_and_updates_once():

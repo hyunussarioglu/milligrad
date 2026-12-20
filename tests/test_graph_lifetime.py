@@ -5,7 +5,7 @@ import weakref
 
 import pytest
 
-from milligrad import Tensor, no_grad
+from stdgrad import Tensor, no_grad
 
 
 def test_gradients_do_not_record_a_second_graph():

@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from milligrad import Tensor
+from stdgrad import Tensor
 
 
 def flat(t):

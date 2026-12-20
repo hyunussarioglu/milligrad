@@ -3,7 +3,7 @@
 import math
 from collections import Counter
 
-from milligrad.engine import Tensor
+from stdgrad.engine import Tensor
 
 
 def _class_id(value: float, limit: int | None) -> int:

@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stdgrad"
+dynamic = ["version"]
+description = "A pure Python tensor autograd engine and neural network library for learning"
+readme = "docs/pypi.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Hasan Yunus Sarıoğlu", email = "hyunussarioglu@gmail.com"}]
+keywords = ["autograd", "tensors", "neural networks", "education"]
+classifiers = [
+    "Intended Audience :: Education",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.urls]
+Homepage = "https://github.com/hyunussarioglu/stdgrad"
+Documentation = "https://github.com/hyunussarioglu/stdgrad/blob/main/docs/api.md"
+Issues = "https://github.com/hyunussarioglu/stdgrad/issues"
+Changelog = "https://github.com/hyunussarioglu/stdgrad/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+dev = ["pytest>=7", "torch>=2"]
+notebook = ["jupyterlab>=4", "ipykernel>=6"]
+release = ["build>=1.2", "twine>=6.1"]
+
+[tool.setuptools]
+packages = ["stdgrad"]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = {attr = "stdgrad.__version__"}

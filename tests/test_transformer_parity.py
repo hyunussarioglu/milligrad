@@ -2,7 +2,7 @@
 
 import pytest
 
-import milligrad as mg
+import stdgrad as sg
 
 torch = pytest.importorskip("torch", minversion="2.0")
 
@@ -16,7 +16,7 @@ def compare_and_backward(actual, expected):
     assert_close(actual, expected)
     # Use a different upstream gradient at each position to expose axis mixups.
     weights = torch.arange(1, expected.numel() + 1, dtype=expected.dtype).sin().reshape_as(expected)
-    (actual * mg.Tensor(weights.tolist())).sum().backward()
+    (actual * sg.Tensor(weights.tolist())).sum().backward()
     expected.backward(weights)
 
 
@@ -26,8 +26,8 @@ def test_broadcast_attention(causal, nq, nk):
     shapes = [(2, 1, nq, 3), (1, 2, nk, 3), (1, 1, nk, 4)]
     refs = [torch.randn(s, generator=generator, dtype=torch.float64, requires_grad=True)
             for s in shapes]
-    inputs = [mg.Tensor(t.tolist(), requires_grad=True) for t in refs]
-    actual = mg.scaled_dot_product_attention(*inputs, causal=causal)
+    inputs = [sg.Tensor(t.tolist(), requires_grad=True) for t in refs]
+    actual = sg.scaled_dot_product_attention(*inputs, causal=causal)
     expected = torch.nn.functional.scaled_dot_product_attention(*refs, is_causal=causal)
     compare_and_backward(actual, expected)
     for x, ref in zip(inputs, refs):
@@ -35,7 +35,7 @@ def test_broadcast_attention(causal, nq, nk):
 
 
 def parameter_pairs(block, ref, *, gradients=False):
-    """Match Milligrad tensors to the corresponding PyTorch values or gradients."""
+    """Match StdGrad tensors to the corresponding PyTorch values or gradients."""
     def read(p):
         return p.grad if gradients else p
 
@@ -56,7 +56,7 @@ def parameter_pairs(block, ref, *, gradients=False):
 
 
 def test_causal_pre_norm_encoder():
-    block = mg.TransformerEncoderBlock(4, 2, ff_dim=7, causal=True)
+    block = sg.TransformerEncoderBlock(4, 2, ff_dim=7, causal=True)
     ref = torch.nn.TransformerEncoderLayer(
         4, 2, dim_feedforward=7, dropout=0, batch_first=True, norm_first=True, dtype=torch.float64
     )
@@ -69,7 +69,7 @@ def test_causal_pre_norm_encoder():
                 param.storage[i] = value
 
     src = torch.randn((2, 3, 4), generator=generator, dtype=torch.float64, requires_grad=True)
-    x = mg.Tensor(src.tolist(), requires_grad=True)
+    x = sg.Tensor(src.tolist(), requires_grad=True)
     mask = torch.ones(3, 3, dtype=torch.bool).triu(1)
     compare_and_backward(block(x), ref(src, src_mask=mask))
     assert_close(x.grad, src.grad)

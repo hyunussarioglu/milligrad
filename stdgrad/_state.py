@@ -2,7 +2,7 @@
 
 import math
 
-from milligrad.engine import Tensor
+from stdgrad.engine import Tensor
 
 
 def require_keys(mapping, expected_keys, name: str) -> None:
