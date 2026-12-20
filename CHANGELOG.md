@@ -5,8 +5,14 @@ for versioning and the steps to build and verify a distribution.
 
 ## 0.1.0 (unreleased)
 
-First release candidate for the StdGrad tensor library. Requires Python
-3.10 or later and has no mandatory third-party runtime dependencies.
+StdGrad's first release brings tensor operations, reverse-mode automatic
+differentiation and neural network training together in pure Python.
+It runs on the CPU with Python 3.10 or later and has no required
+third-party runtime dependencies.
+
+Start with the [tutorial](examples/notebook_tutorial.ipynb) to train a
+classifier and resume it from a checkpoint, or follow a single gradient
+update in the [API reference](docs/api.md#follow-one-update).
 
 ### Added
 
@@ -19,8 +25,7 @@ First release candidate for the StdGrad tensor library. Requires Python
 - SGD, Adam, AdamW, gradient clipping, warmup, step decay and cosine scheduling.
 - Data loaders with reproducible shuffling, validation metrics, training
   history, early stopping and resumable JSON checkpoints.
-- An [API reference](docs/api.md), [interactive tutorial](examples/notebook_tutorial.ipynb)
-  and offline examples for [flowers](examples/iris.py), [digits](examples/digits.py)
+- Offline examples for [flowers](examples/iris.py), [digits](examples/digits.py)
   and [character prediction](examples/char_lm.py).
 
 ### Packaging and compatibility
