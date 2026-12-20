@@ -27,7 +27,11 @@ class MSELoss:
             Scalar loss value
         """
         if pred.shape != target.shape:
-            raise ValueError(f"MSE requires matching shapes, got {pred.shape} and {target.shape}")
+            message = (f"MSE requires matching shapes, got prediction shape {pred.shape} "
+                       f"and target shape {target.shape}.")
+            if pred.shape == (*target.shape, 1) or target.shape == (*pred.shape, 1):
+                message += f" For one output per example, use target.reshape({pred.shape})."
+            raise ValueError(message)
         return ((pred - target) ** 2).mean()
 
 
@@ -51,18 +55,21 @@ class CrossEntropyLoss:
     """
     def __call__(self, logits: Tensor, targets: Tensor) -> Tensor:
         if logits.ndim != 2 or 0 in logits.shape:
-            raise ValueError("Expected non-empty logits of shape (batch_size, num_classes)")
+            raise ValueError(f"Expected non-empty logits of shape (batch_size, num_classes), "
+                             f"got {logits.shape}")
         batch_size, num_classes = logits.shape
         if targets.shape not in ((batch_size,), (batch_size, 1)) and not (
             batch_size == 1 and targets.ndim == 0
         ):
-            raise ValueError(f"Expected one class per example, got target shape {targets.shape}")
+            raise ValueError(f"Expected one class per example, got target shape {targets.shape}. "
+                             f"Pass integer class indices with shape ({batch_size},) or ({batch_size}, 1).")
 
         # One batch mask keeps the graph depth independent of the batch size.
         mask = Tensor.zeros(logits.shape)
-        for row, label in enumerate(targets.reshape((batch_size,)).to_list()):
+        for row, label in enumerate(targets._values()):
             if not 0 <= label < num_classes or label != int(label):
-                raise ValueError(f"Expected an integer class in [0, {num_classes}), got {label}")
+                raise ValueError(f"Expected an integer class in [0, {num_classes}), "
+                                 f"got {label} at row {row}")
             mask.storage[row * num_classes + int(label)] = 1.0
 
         # Select before shifting so a masked, very negative score cannot give 0 * -inf.

@@ -1,23 +1,42 @@
 """Indexable datasets, reproducible splits and mini-batches."""
 
+from __future__ import annotations
+
 import random
-from typing import Callable, Iterable, Iterator
+from typing import Callable, Generic, Iterable, Iterator, Protocol, TypeVar, cast, overload
 
 from stdgrad._state import require_keys
 from stdgrad.engine import Tensor
 
 
-class Dataset:
+_Sample = TypeVar("_Sample")
+_Sample_co = TypeVar("_Sample_co", covariant=True)
+_Batch = TypeVar("_Batch")
+_Single = TypeVar("_Single", bound=Tensor | float)
+_Fields = TypeVar("_Fields", bound=tuple[Tensor | float, ...])
+_Nested = TypeVar("_Nested", bound=tuple[object, ...])
+_Collated = Tensor | tuple["_Collated", ...]
+
+
+class _Indexable(Protocol[_Sample_co]):
+    """Both Dataset and ordinary sequences such as lists and ranges work."""
+
+    def __len__(self) -> int: ...
+
+    def __getitem__(self, index: int, /) -> _Sample_co: ...
+
+
+class Dataset(Generic[_Sample_co]):
     """Define length and integer indexing to supply samples on demand."""
 
     def __len__(self) -> int:
         raise NotImplementedError
 
-    def __getitem__(self, index: int):
+    def __getitem__(self, index: int) -> _Sample_co:
         raise NotImplementedError
 
 
-class TensorDataset(Dataset):
+class TensorDataset(Dataset[tuple[Tensor, ...]]):
     """Return a tuple of aligned first-axis slices, even for a single tensor."""
 
     def __init__(self, *tensors: Tensor) -> None:
@@ -27,8 +46,12 @@ class TensorDataset(Dataset):
             raise TypeError("TensorDataset expects Tensor inputs")
         if any(t.ndim == 0 for t in tensors):
             raise ValueError("Each tensor needs a sample dimension")
-        if any(t.shape[0] != tensors[0].shape[0] for t in tensors):
-            raise ValueError("All tensors must have the same number of samples")
+        for index, tensor in enumerate(tensors[1:], 1):
+            if tensor.shape[0] != tensors[0].shape[0]:
+                raise ValueError(
+                    "All tensors must have the same number of samples along axis 0. "
+                    f"Tensor 0 has {tensors[0].shape[0]} samples, tensor {index} has {tensor.shape[0]}"
+                )
         self.tensors = tensors
 
     def __len__(self) -> int:
@@ -40,10 +63,10 @@ class TensorDataset(Dataset):
         return tuple(t[index] for t in self.tensors)
 
 
-class Subset(Dataset):
+class Subset(Dataset[_Sample_co]):
     """Select samples by index without copying or fetching them up front."""
 
-    def __init__(self, dataset: Dataset, indices: Iterable[int]) -> None:
+    def __init__(self, dataset: _Indexable[_Sample_co], indices: Iterable[int]) -> None:
         self.dataset = dataset
         self.indices = tuple(indices)
         size = len(dataset)
@@ -56,7 +79,7 @@ class Subset(Dataset):
     def __len__(self) -> int:
         return len(self.indices)
 
-    def __getitem__(self, index: int):
+    def __getitem__(self, index: int) -> _Sample_co:
         if type(index) is not int:
             raise TypeError("Dataset indices must be integers")
         return self.dataset[self.indices[index]]
@@ -67,13 +90,15 @@ def _check_seed(seed: int | None) -> None:
         raise ValueError("seed must be an integer or None")
 
 
-def random_split(dataset: Dataset, lengths: Iterable[int], *, seed: int | None = None) -> list[Subset]:
+def random_split(dataset: _Indexable[_Sample], lengths: Iterable[int], *,
+                 seed: int | None = None) -> list[Subset[_Sample]]:
     """Shuffle indices once and divide them into disjoint subsets of exact lengths."""
     _check_seed(seed)
     lengths = tuple(lengths)
     size = len(dataset)
     if any(type(n) is not int or n < 0 for n in lengths) or sum(lengths) != size:
-        raise ValueError("Split lengths must be nonnegative integers summing to the dataset length")
+        raise ValueError("Split lengths must be nonnegative integers summing to the dataset "
+                         f"length ({size}), got {lengths}")
 
     # Keep sampling independent of model initialization and dropout.
     indices = list(range(size))
@@ -86,7 +111,7 @@ def random_split(dataset: Dataset, lengths: Iterable[int], *, seed: int | None =
     return subsets
 
 
-def _collate(samples: list):
+def _collate(samples: list) -> _Collated:
     """Batch matching fields without detaching tensor inputs from autograd."""
     first = samples[0]
     if isinstance(first, Tensor):
@@ -100,7 +125,7 @@ def _collate(samples: list):
     raise TypeError("Use tensors, numbers, or tuples of these, or provide a collate_fn")
 
 
-class DataLoader:
+class DataLoader(Generic[_Sample, _Batch]):
     """Read mini-batches lazily from an indexable dataset.
 
     A loader owns one cursor. Iterating again continues a partially consumed
@@ -108,9 +133,32 @@ class DataLoader:
     len(loader) always counts the batches in a full epoch.
     """
 
-    def __init__(self, dataset: Dataset, batch_size: int = 1, *, shuffle: bool = False,
+    @overload
+    def __init__(self: DataLoader[_Single, Tensor],
+                 dataset: _Indexable[_Single], batch_size: int = 1, *,
+                 shuffle: bool = False, drop_last: bool = False, seed: int | None = None,
+                 collate_fn: None = None) -> None: ...
+
+    @overload
+    def __init__(self: DataLoader[_Fields, tuple[Tensor, ...]],
+                 dataset: _Indexable[_Fields], batch_size: int = 1, *,
+                 shuffle: bool = False, drop_last: bool = False, seed: int | None = None,
+                 collate_fn: None = None) -> None: ...
+
+    @overload
+    def __init__(self: DataLoader[_Nested, tuple[_Collated, ...]],
+                 dataset: _Indexable[_Nested], batch_size: int = 1, *,
+                 shuffle: bool = False, drop_last: bool = False, seed: int | None = None,
+                 collate_fn: None = None) -> None: ...
+
+    @overload
+    def __init__(self, dataset: _Indexable[_Sample], batch_size: int = 1, *,
+                 shuffle: bool = False, drop_last: bool = False, seed: int | None = None,
+                 collate_fn: Callable[[list[_Sample]], _Batch]) -> None: ...
+
+    def __init__(self, dataset: _Indexable[object], batch_size: int = 1, *, shuffle: bool = False,
                  drop_last: bool = False, seed: int | None = None,
-                 collate_fn: Callable | None = None) -> None:
+                 collate_fn: Callable[[list[_Sample]], _Batch] | None = None) -> None:
         if type(batch_size) is not int or batch_size <= 0:
             raise ValueError("batch_size must be a positive integer")
         if not isinstance(shuffle, bool) or not isinstance(drop_last, bool):
@@ -118,17 +166,20 @@ class DataLoader:
         if collate_fn is not None and not callable(collate_fn):
             raise TypeError("collate_fn must be callable")
         _check_seed(seed)
-        self.dataset = dataset
+        self.dataset = cast(_Indexable[_Sample], dataset)
         self.batch_size = batch_size
         self.shuffle = shuffle
         self.drop_last = drop_last
-        self.collate_fn = _collate if collate_fn is None else collate_fn
+        if collate_fn is None:
+            # The overloads describe how the default collation maps samples to batches.
+            collate_fn = cast(Callable[[list[_Sample]], _Batch], _collate)
+        self.collate_fn = collate_fn
         if seed is None:
             seed = random.SystemRandom().getrandbits(64) if shuffle else 0
         self.seed = seed
         self.epoch = 0
         self._next_batch = 0
-        self._order = None
+        self._order: range | list[int] | None = None
 
     def _dataset_size(self) -> int:
         size = len(self.dataset)
@@ -150,14 +201,14 @@ class DataLoader:
         random.Random(seed + epoch).shuffle(order)
         return order
 
-    def __iter__(self) -> Iterator:
+    def __iter__(self) -> Iterator[_Batch]:
         if not len(self):
             return iter(())
         if self._order is None:
             self._order = self._make_order(self.seed, self.epoch)
         return self._batches(self._order)
 
-    def _batches(self, order) -> Iterator:
+    def _batches(self, order: range | list[int]) -> Iterator[_Batch]:
         # Old iterators stop when another iterator finishes the epoch or a
         # checkpoint replaces its cursor. A failed fetch leaves the cursor intact.
         while self._order is order:
@@ -174,7 +225,7 @@ class DataLoader:
                 self._order = None
             yield batch
 
-    def state_dict(self) -> dict:
+    def state_dict(self) -> dict[str, int]:
         """Snapshot the cursor and shuffle seed without serializing samples."""
         return {
             "dataset_size": self._dataset_size(), "batch_size": self.batch_size,
@@ -203,7 +254,7 @@ class DataLoader:
 
         return commit
 
-    def load_state_dict(self, state: dict) -> None:
+    def load_state_dict(self, state: dict[str, int]) -> None:
         """Continue from a snapshot with the same dataset and batching options."""
         apply = self._prepare_state(state)
         apply()

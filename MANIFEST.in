@@ -1,5 +1,5 @@
-include README.md CHANGELOG.md demo.py
-recursive-include docs *.md
+include README.md CHANGELOG.md demo.py mkdocs.yml
+recursive-include docs *.md *.css *.js
 recursive-include examples *.py *.ipynb *.svg
 include examples/data/README.md examples/data/digits.md
 include examples/data/iris.csv examples/data/digits_train.csv examples/data/digits_test.csv

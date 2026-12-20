@@ -6,21 +6,25 @@ from itertools import product
 from typing import Iterable
 
 from stdgrad._state import finite_number, nonnegative
-from stdgrad.engine import Tensor
+from stdgrad.engine import Storage, Tensor
 from stdgrad.optim import _parameters_with_grad
 
 
-def _gradient_slots(parameters):
+_Slots = dict[Storage, range | set[int]]
+
+
+def _gradient_slots(parameters: Tensor | Iterable[Tensor]) -> _Slots:
     """Group physical positions by storage so overlapping gradients count once."""
     if isinstance(parameters, Tensor):
         parameters = (parameters,)
-    groups = {}
+    groups: dict[Storage, set[Tensor]] = {}
     for param in _parameters_with_grad(parameters):
         grad = param.grad
+        assert grad is not None
         if grad.size:
             groups.setdefault(grad.storage, set()).add(grad)
 
-    slots = {}
+    slots: _Slots = {}
     for storage, views in groups.items():
         first = next(iter(views))
         if len(views) == 1 and first.is_contiguous():
@@ -33,8 +37,8 @@ def _gradient_slots(parameters):
     return slots
 
 
-def _norm(slots, p: float) -> float:
-    def magnitudes():
+def _norm(slots: _Slots, p: float) -> float:
+    def magnitudes() -> Iterable[float]:
         return (abs(storage[i]) for storage, indices in slots.items() for i in indices)
 
     scale = 0.0

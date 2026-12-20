@@ -1,15 +1,13 @@
 """Train a tiny model to predict the next season in a four-token cycle."""
 
-import random
-
 from stdgrad import (
     Adam, CrossEntropyLoss, Dropout, Embedding, LayerNorm, Linear, Sequential,
-    Softmax, Tensor, no_grad,
+    Softmax, Tensor, manual_seed, no_grad,
 )
 
 
-def main():
-    random.seed(42)
+def main() -> None:
+    manual_seed(42)
     seasons = ("spring", "summer", "autumn", "winter")
     current = Tensor([0, 1, 2, 3])
     following = Tensor([1, 2, 3, 0])
@@ -40,11 +38,11 @@ def main():
         logits = model(current)
         final_loss = criterion(logits, following).item()
         probabilities = Softmax()(logits)
-        predictions = probabilities.argmax(axis=-1).to_list()
+        predictions = probabilities.argmax(axis=-1)
 
     print(f"Training loss fell from {initial_loss:.4f} to {final_loss:.4f}")
     for i, season in enumerate(seasons):
-        prediction = int(predictions[i])
+        prediction = int(predictions[i].item())
         confidence = probabilities[i, prediction].item()
         print(f"{season} -> {seasons[prediction]} ({confidence:.2%})")
 

@@ -1,9 +1,8 @@
-"""
-StdGrad package initialization.
-"""
+"""Tensors, automatic differentiation and neural networks in pure Python."""
 
 from stdgrad.engine import Tensor
 from stdgrad.grad_mode import is_grad_enabled, no_grad
+from stdgrad.randomness import manual_seed, seeded
 from stdgrad.graph import to_dot
 from stdgrad.nn import (
     Module, Linear, Sequential, Embedding, LayerNorm, Dropout,
@@ -20,12 +19,12 @@ from stdgrad.checkpoint import save_checkpoint, load_checkpoint
 from stdgrad.metrics import ClassificationMetrics, accuracy, precision, recall, f1_score, confusion_matrix
 from stdgrad.training import History, train_epoch, evaluate, fit
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __author__ = "Hasan Yunus Sarıoğlu"
 __description__ = "A tiny tensor-based autograd engine with a small PyTorch-like neural network library on top."
 
 __all__ = [
-    'Tensor', 'is_grad_enabled', 'no_grad', 'to_dot',
+    'Tensor', 'is_grad_enabled', 'no_grad', 'to_dot', 'manual_seed', 'seeded',
     'Module', 'Linear', 'Sequential', 'Embedding', 'LayerNorm', 'Dropout',
     'Conv2d', 'MaxPool2d', 'AvgPool2d', 'BatchNorm2d', 'Flatten',
     'ReLU', 'Tanh', 'Sigmoid', 'Softmax',

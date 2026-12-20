@@ -2,8 +2,19 @@
 
 import math
 from collections import Counter
+from typing import Literal, TypedDict, overload
 
 from stdgrad.engine import Tensor
+
+
+_Average = Literal["macro", "micro", "weighted"]
+
+
+class _ClassScores(TypedDict):
+    accuracy: float
+    precision: list[float]
+    recall: list[float]
+    f1_score: list[float]
 
 
 def _class_id(value: float, limit: int | None) -> int:
@@ -29,7 +40,7 @@ class ClassificationMetrics:
 
     def reset(self) -> None:
         """Forget all counts and any inferred class range."""
-        self._counts = Counter()
+        self._counts: Counter[tuple[int, int]] = Counter()
         self._limit = self._configured
         self._size = self._configured or 0
 
@@ -38,23 +49,26 @@ class ClassificationMetrics:
         if not isinstance(predictions, Tensor) or not isinstance(targets, Tensor):
             raise TypeError("predictions and targets must be tensors")
         if predictions.ndim not in (1, 2) or not predictions.size:
-            raise ValueError("Expected nonempty predictions of shape (N,) or (N, C)")
+            raise ValueError("Expected nonempty predictions of shape (N,) or (N, C), "
+                             f"got {predictions.shape}")
         n = predictions.shape[0]
         if targets.shape not in ((n,), (n, 1)) and not (n == 1 and targets.ndim == 0):
-            raise ValueError("Expected one target per prediction, with shape (N,) or (N, 1)")
+            raise ValueError(f"Expected one target per prediction, with shape ({n},) or ({n}, 1), "
+                             f"got {targets.shape}")
 
         limit = self._limit
         if predictions.ndim == 2:
             width = predictions.shape[1]
             if (limit is not None and width != limit) or width < self._size:
-                raise ValueError("Logit width is inconsistent with the number of classes")
+                expected = str(limit) if limit is not None else f"at least {self._size}"
+                raise ValueError(f"Expected logits for {expected} classes, got {width}")
             if not all(map(math.isfinite, predictions._values())):
                 raise ValueError("Logits must be finite")
             limit = width
             predictions = predictions.argmax(axis=1)
 
         # Validate the whole batch before changing the accumulated counts.
-        batch = Counter()
+        batch: Counter[tuple[int, int]] = Counter()
         size = limit or self._size
         for target, prediction in zip(targets._values(), predictions._values()):
             actual = _class_id(target, limit)
@@ -74,7 +88,13 @@ class ClassificationMetrics:
             result.storage[actual * self._size + predicted] = float(count)
         return result
 
-    def compute(self, *, average: str | None = "macro") -> dict[str, float | list[float]]:
+    @overload
+    def compute(self, *, average: _Average = "macro") -> dict[str, float]: ...
+
+    @overload
+    def compute(self, *, average: None) -> _ClassScores: ...
+
+    def compute(self, *, average: _Average | None = "macro") -> dict[str, float] | _ClassScores:
         """Return accuracy and precision, recall and F1 over all samples.
 
         Use 'macro' for equal class weights, 'weighted' for target frequencies,
@@ -85,7 +105,9 @@ class ClassificationMetrics:
             raise ValueError("average must be 'macro', 'weighted', 'micro' or None")
         if not self._counts:
             raise ValueError("No samples to score")
-        support, predicted, hits = Counter(), Counter(), Counter()
+        support: Counter[int] = Counter()
+        predicted: Counter[int] = Counter()
+        hits: Counter[int] = Counter()
         for (i, j), count in self._counts.items():
             support[i] += count
             predicted[j] += count
@@ -114,7 +136,7 @@ class ClassificationMetrics:
         }
 
 
-def _batch(predictions, targets, num_classes=None) -> ClassificationMetrics:
+def _batch(predictions: Tensor, targets: Tensor, num_classes: int | None = None) -> ClassificationMetrics:
     metrics = ClassificationMetrics(num_classes)
     metrics.update(predictions, targets)
     return metrics
@@ -125,20 +147,50 @@ def accuracy(predictions: Tensor, targets: Tensor) -> float:
     return _batch(predictions, targets).compute()["accuracy"]
 
 
+@overload
 def precision(predictions: Tensor, targets: Tensor, *, num_classes: int | None = None,
-              average: str | None = "macro") -> float | list[float]:
+              average: _Average = "macro") -> float: ...
+
+
+@overload
+def precision(predictions: Tensor, targets: Tensor, *, num_classes: int | None = None,
+              average: None) -> list[float]: ...
+
+
+def precision(predictions: Tensor, targets: Tensor, *, num_classes: int | None = None,
+              average: _Average | None = "macro") -> float | list[float]:
     """Return true positives divided by predicted positives for each class, then average."""
     return _batch(predictions, targets, num_classes).compute(average=average)["precision"]
 
 
+@overload
 def recall(predictions: Tensor, targets: Tensor, *, num_classes: int | None = None,
-           average: str | None = "macro") -> float | list[float]:
+           average: _Average = "macro") -> float: ...
+
+
+@overload
+def recall(predictions: Tensor, targets: Tensor, *, num_classes: int | None = None,
+           average: None) -> list[float]: ...
+
+
+def recall(predictions: Tensor, targets: Tensor, *, num_classes: int | None = None,
+           average: _Average | None = "macro") -> float | list[float]:
     """Return true positives divided by actual positives for each class, then average."""
     return _batch(predictions, targets, num_classes).compute(average=average)["recall"]
 
 
+@overload
 def f1_score(predictions: Tensor, targets: Tensor, *, num_classes: int | None = None,
-             average: str | None = "macro") -> float | list[float]:
+             average: _Average = "macro") -> float: ...
+
+
+@overload
+def f1_score(predictions: Tensor, targets: Tensor, *, num_classes: int | None = None,
+             average: None) -> list[float]: ...
+
+
+def f1_score(predictions: Tensor, targets: Tensor, *, num_classes: int | None = None,
+             average: _Average | None = "macro") -> float | list[float]:
     """Return the harmonic mean of precision and recall for each class, then average."""
     return _batch(predictions, targets, num_classes).compute(average=average)["f1_score"]
 

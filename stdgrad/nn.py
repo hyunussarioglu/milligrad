@@ -12,16 +12,21 @@ Provides high-level components for building neural networks:
 """
 
 import math
+import operator
 import random
 from collections import Counter
 from itertools import product
-from typing import Any, Callable, Iterable, List
+from textwrap import indent
+from typing import Any, Callable, Iterable, List, TypeVar
 
 from stdgrad._convolution import _conv2d
 from stdgrad._pooling import _pool2d, _pool_settings
 from stdgrad._spatial import _pair
 from stdgrad._state import finite_number, pack_tensor, require_keys, unpack_tensor
-from stdgrad.engine import Tensor
+from stdgrad.engine import Storage, Tensor, _DEFAULT_AXIS, _softmax_axis
+
+
+_ModuleT = TypeVar("_ModuleT", bound="Module")
 
 
 def _unique_parameters(params: Iterable[Tensor]) -> List[Tensor]:
@@ -33,16 +38,71 @@ class Module:
     """Base class for all neural network modules."""
 
     # Only explicitly declared tensors persist alongside the parameters.
-    _buffer_names = ()
+    _buffer_names: tuple[str, ...] = ()
 
     def __init__(self) -> None:
         self.training = True
+
+    def _extra_repr(self) -> str:
+        """Describe this layer's settings without printing its tensors."""
+        return ""
+
+    def __repr__(self) -> str:
+        """Describe a module tree, referring to shared layers by their first path."""
+        seen: dict[int, str] = {}
+
+        def describe(layer: object, path: str) -> str:
+            if id(layer) in seen:
+                return f"<shared with {seen[id(layer)]}>"
+            seen[id(layer)] = path or "<root>"
+            name = type(layer).__name__
+            if not isinstance(layer, Module):
+                return getattr(layer, "__name__", f"{name}()")
+
+            settings = layer._extra_repr()
+            children = []
+            for key, child in _fields(layer):
+                if isinstance(layer, Sequential) or isinstance(child, Module):
+                    child_path = f"{path}.{key}" if path else str(key)
+                    children.append(f"({key}): {describe(child, child_path)}")
+            if not children:
+                return f"{name}({settings})"
+            if settings:
+                children.insert(0, settings)
+            contents = indent("\n".join(children), "  ")
+            return f"{name}(\n{contents}\n)"
+
+        return describe(self, "")
+
+    def summary(self) -> str:
+        """Return the module tree and unique parameter and buffer sizes without a forward pass."""
+        total = trainable = buffers = 0
+        rows = [("Name", "Shape", "Count", "Kind")]
+        for name, param in self.named_parameters():
+            total += param.size
+            if param.requires_grad:
+                trainable += param.size
+            kind = "trainable" if param.requires_grad else "frozen"
+            rows.append((name, str(param.shape), str(param.size), kind))
+        for name, buffer in self.named_buffers():
+            buffers += buffer.size
+            rows.append((name, str(buffer.shape), str(buffer.size), "buffer"))
+
+        lines = [repr(self), ""]
+        if len(rows) > 1:
+            widths = [max(len(row[i]) for row in rows) for i in range(3)]
+            for name, shape, count, kind in rows:
+                lines.append(f"{name:<{widths[0]}}  {shape:<{widths[1]}}  {count:>{widths[2]}}  {kind}")
+            lines.append("")
+        lines.extend((f"Total parameters: {total}", f"Trainable parameters: {trainable}",
+                      f"Buffer elements: {buffers}"))
+        return "\n".join(lines)
 
     def children(self) -> Iterable['Module']:
         """Yield submodules assigned directly to this module."""
         return (v for v in vars(self).values() if isinstance(v, Module))
 
-    def train(self, mode: bool = True) -> 'Module':
+    def train(self: _ModuleT, mode: bool = True) -> _ModuleT:
         """Set the mode of this module and its children without changing autograd."""
         if not isinstance(mode, bool):
             raise TypeError("training mode must be a boolean")
@@ -51,7 +111,7 @@ class Module:
             child.train(mode)
         return self
 
-    def eval(self) -> 'Module':
+    def eval(self: _ModuleT) -> _ModuleT:
         """Use evaluation behavior, including disabling dropout."""
         return self.train(False)
 
@@ -72,9 +132,7 @@ class Module:
             if id(layer) in visited:
                 return
             visited.add(id(layer))
-            fields = (enumerate(layer.layers) if isinstance(layer, Sequential)
-                      else getattr(layer, "__dict__", {}).items())
-            for key, value in fields:
+            for key, value in _fields(layer):
                 path = f"{prefix}{key}"
                 if isinstance(value, Tensor):
                     yield path, layer, key, value
@@ -85,7 +143,7 @@ class Module:
 
     def named_parameters(self) -> Iterable[tuple[str, Tensor]]:
         """Yield each parameter once, using its first path through the model."""
-        paths = {}
+        paths: dict[int, str] = {}
         for path, _, _, tensor in self._tensor_fields():
             paths.setdefault(id(tensor), path)
         # Only parameters() decides membership and order. Unnamed parameters
@@ -128,7 +186,7 @@ class Module:
     def _validate_buffer(self, name: str, value: Tensor) -> None:
         """Subclasses may impose additional constraints on persistent buffers."""
 
-    def state_dict(self) -> dict:
+    def state_dict(self) -> dict[str, dict[str, list]]:
         """Snapshot parameters and persistent buffers as independent JSON records."""
         tensors = self._state_tensors()
         self._validate_buffers(tensors)
@@ -141,7 +199,8 @@ class Module:
         sources = {name: unpack_tensor(state[name], t.shape, name) for name, t in tensors.items()}
         self._validate_buffers(sources)
         uses = Counter(t.storage for t in tensors.values())
-        dense, views = [], {}
+        dense = []
+        views: dict[tuple[Storage, int], float] = {}
         for name, param in tensors.items():
             source = sources[name]
             if param.is_contiguous() and uses[param.storage] == 1:
@@ -167,14 +226,25 @@ class Module:
 
         return commit
 
-    def load_state_dict(self, state: dict) -> None:
+    def load_state_dict(self, state: dict[str, Any]) -> None:
         """Restore a complete snapshot in place and clear stale gradients."""
         apply = self._prepare_state(state)
         apply()
 
-    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+    def forward(self, *args: Any, **kwargs: Any) -> Tensor:
+        """Override this method to specify the computation performed by the module."""
+        raise NotImplementedError(f"Implement forward() in {type(self).__name__} before calling it")
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Tensor:
         """Allow module to be called like a function."""
         return self.forward(*args, **kwargs)
+
+
+def _fields(layer: object) -> Iterable[tuple[str | int, object]]:
+    """Use the same paths for snapshot keys and model inspection."""
+    if isinstance(layer, Sequential):
+        return enumerate(layer.layers)
+    return getattr(layer, "__dict__", {}).items()
 
 
 class Embedding(Module):
@@ -201,16 +271,21 @@ class Embedding(Module):
                 self.weight.storage[padding_idx * embedding_dim + j] = 0.0
         self.weight.requires_grad = True
 
+    def _extra_repr(self) -> str:
+        return (f"num_embeddings={self.num_embeddings}, embedding_dim={self.embedding_dim}, "
+                f"padding_idx={self.padding_idx}")
+
     def parameters(self) -> List[Tensor]:
         return [self.weight]
 
     def forward(self, indices: Tensor) -> Tensor:
         weight, dim, padding_idx = self.weight, self.embedding_dim, self.padding_idx
         # Save only the discrete row numbers, in logical order even for a view.
-        rows = []
-        for value in indices.detach().reshape((indices.size,)).to_list():
+        rows: list[int] = []
+        for value in indices._values():
             if not 0 <= value < self.num_embeddings or value != int(value):
-                raise ValueError(f"Expected an integer index in [0, {self.num_embeddings}), got {value}")
+                raise ValueError(f"Expected an integer index in [0, {self.num_embeddings}) for Embedding, "
+                                 f"got {value} at position {len(rows)} in the flattened input")
             rows.append(int(value))
 
         values = [weight.storage[weight._get_physical_index((row, j))]
@@ -264,6 +339,11 @@ class Conv2d(Module):
             self.bias = Tensor.zeros((out_channels,))
             self.bias.requires_grad = True
 
+    def _extra_repr(self) -> str:
+        return (f"in_channels={self.in_channels}, out_channels={self.out_channels}, "
+                f"kernel_size={self.kernel_size}, stride={self.stride}, padding={self.padding}, "
+                f"dilation={self.dilation}, groups={self.groups}, bias={self.bias is not None}")
+
     def parameters(self) -> List[Tensor]:
         return [self.weight] if self.bias is None else [self.weight, self.bias]
 
@@ -272,6 +352,18 @@ class Conv2d(Module):
         if self.bias is not None:
             out = out + self.bias.reshape((self.out_channels, 1, 1))
         return out
+
+
+def _feature_count(value: int, name: str, minimum: int) -> int:
+    """Accept integer indices, including integer subclasses, just like tensor shapes."""
+    try:
+        count = operator.index(value)
+    except TypeError:
+        count = -1
+    if isinstance(value, bool) or count < minimum:
+        kind = "positive" if minimum else "nonnegative"
+        raise ValueError(f"Linear requires a {kind} integer {name}, got {value!r}")
+    return count
 
 
 class Linear(Module):
@@ -284,14 +376,24 @@ class Linear(Module):
     """
     def __init__(self, in_features: int, out_features: int) -> None:
         super().__init__()
+        in_features = _feature_count(in_features, "in_features", 1)
+        out_features = _feature_count(out_features, "out_features", 0)
         std = 1.0 / math.sqrt(in_features)
         self.w = Tensor.uniform((in_features, out_features), -std, std)
         self.w.requires_grad = True
         self.b = Tensor.zeros((out_features,))
         self.b.requires_grad = True
-    
+
+    def _extra_repr(self) -> str:
+        return f"in_features={self.w.shape[0]}, out_features={self.w.shape[1]}"
+
     def forward(self, x: Tensor) -> Tensor:
         """Apply linear transformation: y = x @ w + b"""
+        if not isinstance(x, Tensor):
+            raise TypeError(f"Linear expected a Tensor, got {type(x).__name__}. Wrap input data in Tensor(...).")
+        if not x.ndim or x.shape[-1] != self.w.shape[0]:
+            raise ValueError(f"Linear expected {self.w.shape[0]} features in the last dimension, "
+                             f"got input shape {x.shape}. Check the input shape and in_features.")
         return x @ self.w + self.b
     
     def parameters(self) -> List[Tensor]:
@@ -305,8 +407,12 @@ class Sequential(Module):
     
     Output of layer i becomes input to layer i+1.
     """
-    def __init__(self, *layers: Any) -> None:
+    def __init__(self, *layers: Callable[[Tensor], Tensor]) -> None:
         super().__init__()
+        for i, layer in enumerate(layers):
+            if not callable(layer):
+                raise TypeError(f"Sequential layer {i} must be callable, got {type(layer).__name__}. "
+                                "Pass separate layers or unpack a list with Sequential(*layers).")
         self.layers = layers
     
     def forward(self, x: Tensor) -> Tensor:
@@ -334,6 +440,10 @@ class MaxPool2d(Module):
         self.kernel_size, self.stride, self.padding = _pool_settings(kernel_size, stride, padding)
         self.dilation = _pair(dilation, "dilation")
 
+    def _extra_repr(self) -> str:
+        return (f"kernel_size={self.kernel_size}, stride={self.stride}, "
+                f"padding={self.padding}, dilation={self.dilation}")
+
     def forward(self, x: Tensor) -> Tensor:
         return _pool2d(x, self.kernel_size, self.stride, self.padding,
                        maximum=True, dilation=self.dilation)
@@ -350,6 +460,10 @@ class AvgPool2d(Module):
             raise TypeError("count_include_pad must be a boolean")
         self.count_include_pad = count_include_pad
 
+    def _extra_repr(self) -> str:
+        return (f"kernel_size={self.kernel_size}, stride={self.stride}, "
+                f"padding={self.padding}, count_include_pad={self.count_include_pad}")
+
     def forward(self, x: Tensor) -> Tensor:
         return _pool2d(x, self.kernel_size, self.stride, self.padding,
                        maximum=False, count_include_pad=self.count_include_pad)
@@ -363,6 +477,9 @@ class Dropout(Module):
         if not 0.0 <= p <= 1.0:
             raise ValueError("Dropout probability must be between 0 and 1")
         self.p = p
+
+    def _extra_repr(self) -> str:
+        return f"p={self.p}"
 
     def forward(self, x: Tensor) -> Tensor:
         if not self.training or self.p == 0:
@@ -405,10 +522,15 @@ class LayerNorm(Module):
                 self.bias = Tensor.zeros(normalized_shape)
                 self.bias.requires_grad = True
 
+    def _extra_repr(self) -> str:
+        return (f"normalized_shape={self.normalized_shape}, eps={self.eps}, "
+                f"elementwise_affine={self.elementwise_affine}, bias={self.bias is not None}")
+
     def forward(self, x: Tensor) -> Tensor:
         n = len(self.normalized_shape)
         if x.shape[-n:] != self.normalized_shape:
-            raise ValueError(f"Expected trailing shape {self.normalized_shape}, got input shape {x.shape}")
+            raise ValueError(f"Expected trailing shape {self.normalized_shape} for LayerNorm, "
+                             f"got input shape {x.shape}")
         axes = tuple(range(x.ndim - n, x.ndim))
         # Subtract a common offset before averaging to preserve small differences
         # between large values. This offset cancels out when we subtract the mean.
@@ -436,6 +558,9 @@ class Flatten(Module):
             raise TypeError("Flatten dimensions must be integers")
         self.start_dim = start_dim
         self.end_dim = end_dim
+
+    def _extra_repr(self) -> str:
+        return f"start_dim={self.start_dim}, end_dim={self.end_dim}"
 
     def forward(self, x: Tensor) -> Tensor:
         return x.flatten(self.start_dim, self.end_dim)
@@ -474,8 +599,15 @@ class BatchNorm2d(Module):
         self.running_var = Tensor.ones(shape) if track_running_stats else None
         self.num_batches_tracked = Tensor(0) if track_running_stats else None
 
+    def _extra_repr(self) -> str:
+        return (f"num_features={self.num_features}, eps={self.eps}, momentum={self.momentum}, "
+                f"affine={self.affine}, track_running_stats={self.track_running_stats}")
+
     def parameters(self) -> List[Tensor]:
-        return [self.weight, self.bias] if self.affine else []
+        if not self.affine:
+            return []
+        assert self.weight is not None and self.bias is not None
+        return [self.weight, self.bias]
 
     def _validate_buffer(self, name: str, value: Tensor) -> None:
         if name == "running_var" and any(v < 0 for v in value._values()):
@@ -487,6 +619,7 @@ class BatchNorm2d(Module):
 
     def _update_stats(self, mean: Tensor, variance: Tensor, count: int) -> None:
         # Only floats enter the running buffers, keeping earlier graphs collectible.
+        assert self.num_batches_tracked is not None
         rate = self.momentum if self.momentum is not None else 1.0 / self.num_batches_tracked.item()
 
         def update(buffer, channel, value):
@@ -499,7 +632,7 @@ class BatchNorm2d(Module):
 
     def forward(self, x: Tensor) -> Tensor:
         if x.ndim != 4 or x.shape[1] != self.num_features:
-            raise ValueError(f"Expected shape (N, {self.num_features}, H, W), got {x.shape}")
+            raise ValueError(f"Expected shape (N, {self.num_features}, H, W) for BatchNorm2d, got {x.shape}")
         count = x.size // self.num_features
         shape = (1, self.num_features, 1, 1)
         use_batch = self.training or not self.track_running_stats
@@ -520,13 +653,16 @@ class BatchNorm2d(Module):
             if self.track_running_stats:
                 stats = (origin + mean.detach(), variance, count)
         else:
+            assert self.running_mean is not None and self.running_var is not None
             centered = x - self.running_mean.reshape(shape)
             out = centered / (self.running_var.reshape(shape) + self.eps).sqrt()
         if self.affine:
+            assert self.weight is not None and self.bias is not None
             out = out * self.weight.reshape(shape) + self.bias.reshape(shape)
         # Count successful training calls, including empty batches with no observations.
         if self.training and self.track_running_stats:
             counter = self.num_batches_tracked
+            assert counter is not None
             counter.storage[counter.offset] += 1
             if stats is not None:
                 self._update_stats(*stats)
@@ -554,9 +690,12 @@ class Sigmoid(Module):
 class Softmax(Module):
     """Turn logits into probabilities along dim (the last dimension by default)."""
 
-    def __init__(self, dim: int = -1) -> None:
+    def __init__(self, dim: int = _DEFAULT_AXIS, *, axis: int | None = None) -> None:
         super().__init__()
-        self.dim = dim
+        self.dim = _softmax_axis(dim, axis)
+
+    def _extra_repr(self) -> str:
+        return f"dim={self.dim}"
 
     def forward(self, x: Tensor) -> Tensor:
         return x.softmax(axis=self.dim)
@@ -579,12 +718,15 @@ def _attention(query: Tensor, key: Tensor, value: Tensor, causal: bool, dropout:
     if not isinstance(causal, bool):
         raise TypeError("causal must be a boolean")
     if min(query.ndim, key.ndim, value.ndim) < 2:
-        raise ValueError("Attention inputs must have sequence and feature dimensions")
+        raise ValueError("Attention inputs must have sequence and feature dimensions, "
+                         f"got shapes {query.shape}, {key.shape}, {value.shape}")
     depth = query.shape[-1]
     if depth == 0 or key.shape[-1] != depth:
-        raise ValueError("Query and key must have the same positive feature dimension")
+        raise ValueError("Query and key must have the same positive feature dimension, "
+                         f"got shapes {query.shape} and {key.shape}")
     if key.shape[-2] != value.shape[-2]:
-        raise ValueError("Key and value must have the same sequence length")
+        raise ValueError("Key and value must have the same sequence length, "
+                         f"got shapes {key.shape} and {value.shape}")
 
     # Scale first so the unscaled dot product cannot overflow before division.
     scores = (query / math.sqrt(depth)) @ key.transpose(-2, -1)
@@ -625,6 +767,9 @@ class MultiHeadAttention(Module):
         self.v_proj = Linear(embed_dim, embed_dim)
         self.out_proj = Linear(embed_dim, embed_dim)
 
+    def _extra_repr(self) -> str:
+        return f"embed_dim={self.embed_dim}, num_heads={self.num_heads}, causal={self.causal}"
+
     def _split_heads(self, x: Tensor) -> Tensor:
         # (..., time, channels) -> (..., heads, time, head_dim)
         shape = x.shape[:-1] + (self.num_heads, self.head_dim)
@@ -635,11 +780,13 @@ class MultiHeadAttention(Module):
             key = value = query
         elif key is None or value is None:
             raise ValueError("Provide both key and value for cross-attention")
-        for x in (query, key, value):
+        for name, x in (("query", query), ("key", key), ("value", value)):
             if x.ndim not in (2, 3) or x.shape[-1] != self.embed_dim:
-                raise ValueError(f"Expected (time, {self.embed_dim}) or (batch, time, {self.embed_dim})")
+                raise ValueError(f"Expected {name} shape (time, {self.embed_dim}) "
+                                 f"or (batch, time, {self.embed_dim}) for MultiHeadAttention, got {x.shape}")
             if x.shape[:-2] != query.shape[:-2]:
-                raise ValueError("Query, key and value must have matching batch dimensions")
+                raise ValueError("Query, key and value must have matching batch dimensions, "
+                                 f"got query shape {query.shape} and {name} shape {x.shape}")
 
         q = self._split_heads(self.q_proj(query))
         k = self._split_heads(self.k_proj(key))

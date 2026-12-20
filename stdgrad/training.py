@@ -2,7 +2,7 @@
 
 import math
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable, Literal, cast
 
 from stdgrad._state import finite_number, nonnegative, require_keys
 from stdgrad.checkpoint import (
@@ -17,6 +17,12 @@ from stdgrad.lr_scheduler import LRScheduler
 from stdgrad.metrics import ClassificationMetrics
 from stdgrad.nn import Module
 from stdgrad.optim import Optimizer, _parameters_with_grad
+
+
+_Batch = tuple[Tensor, ...] | list[Tensor]
+_Criterion = Callable[[Tensor, Tensor], Tensor]
+_Interval = Literal["batch", "epoch"]
+_Record = dict[str, int | float]
 
 
 def _classification(criterion, classification):
@@ -60,7 +66,9 @@ def _run_epoch(model, loader, criterion, classification, *, optimizer=None, sche
         predictions = model(*inputs)
         loss = criterion(predictions, targets)
         if not isinstance(loss, Tensor) or loss.size != 1:
-            raise ValueError("Expected a scalar tensor containing the mean batch loss")
+            got = f"shape {loss.shape}" if isinstance(loss, Tensor) else type(loss).__name__
+            raise ValueError(f"Expected a scalar tensor containing the mean batch loss, got {got}. "
+                             "Use .mean() to reduce per-example losses.")
         value = finite_number(loss.item(), "loss")
         if metrics is not None:
             metrics.update(predictions, targets)
@@ -74,7 +82,7 @@ def _run_epoch(model, loader, criterion, classification, *, optimizer=None, sche
                 raise RuntimeError("Training loss is disconnected from the optimizer parameters")
             if max_grad_norm is not None:
                 clip_grad_norm_(active, max_grad_norm)
-            elif any(not all(map(math.isfinite, p.grad._values())) for p in active):
+            elif any(not all(map(math.isfinite, p.grad._values())) for p in active if p.grad is not None):
                 raise RuntimeError("Gradient is non-finite")
             optimizer.step()
             if scheduler is not None and scheduler_interval == "batch":
@@ -96,9 +104,9 @@ def _run_epoch(model, loader, criterion, classification, *, optimizer=None, sche
     return result
 
 
-def train_epoch(model: Module, loader: Iterable, optimizer: Optimizer, criterion: Callable,
-                *, scheduler: LRScheduler | None = None, scheduler_interval: str = "batch",
-                max_grad_norm: float | None = None, classification: bool | None = None) -> dict:
+def train_epoch(model: Module, loader: Iterable[_Batch], optimizer: Optimizer, criterion: _Criterion,
+                *, scheduler: LRScheduler | None = None, scheduler_interval: _Interval = "batch",
+                max_grad_norm: float | None = None, classification: bool | None = None) -> _Record:
     """Train for one epoch and summarize predictions made before each update.
 
     Batches contain (*inputs, targets). The criterion should return a scalar
@@ -115,8 +123,8 @@ def train_epoch(model: Module, loader: Iterable, optimizer: Optimizer, criterion
 
 
 @no_grad()
-def evaluate(model: Module, loader: Iterable, criterion: Callable,
-             *, classification: bool | None = None) -> dict:
+def evaluate(model: Module, loader: Iterable[_Batch], criterion: _Criterion,
+             *, classification: bool | None = None) -> _Record:
     """Score one epoch without recording gradients, then restore every module's mode.
 
     Return mean loss, sample and batch counts, and for classification, accuracy
@@ -146,18 +154,18 @@ class History:
     when fitting without validation.
     """
 
-    def __init__(self):
-        self.epochs: list[dict] = []
+    def __init__(self) -> None:
+        self.epochs: list[_Record] = []
         self.best_epoch: int | None = None
         self.best_loss: float | None = None
-        self.stopped_early = False
-        self._reference = None
+        self.stopped_early: bool = False
+        self._reference: float | None = None
         self._wait = 0
 
     @property
     def step(self) -> int:
         """Total number of optimizer updates across completed epochs."""
-        return self.epochs[-1]["step"] if self.epochs else 0
+        return cast(int, self.epochs[-1]["step"]) if self.epochs else 0
 
     def _append(self, row, patience, min_delta):
         self.epochs.append(row)
@@ -254,7 +262,7 @@ def _check_loaders(train_loader, val_loader, resuming):
             raise ValueError("Start fit at an epoch boundary or finish the current epoch first")
 
 
-def _report(row):
+def _report(row: _Record) -> None:
     parts = [f"Epoch {row['epoch']}", f"step {row['step']}", f"lr {row['lr']:.4g}"]
     for key in ("train_loss", "train_accuracy", "val_loss", "val_accuracy"):
         if key in row:
@@ -263,12 +271,14 @@ def _report(row):
     print("  ".join(parts))
 
 
-def fit(model: Module, train_loader: DataLoader, optimizer: Optimizer, criterion: Callable,
-        epochs: int, *, val_loader: DataLoader | None = None, scheduler: LRScheduler | None = None,
-        scheduler_interval: str = "batch", max_grad_norm: float | None = None,
+def fit(model: Module, train_loader: DataLoader[Any, Any], optimizer: Optimizer,
+        criterion: _Criterion, epochs: int, *, val_loader: DataLoader[Any, Any] | None = None,
+        scheduler: LRScheduler | None = None,
+        scheduler_interval: _Interval = "batch", max_grad_norm: float | None = None,
         classification: bool | None = None, patience: int | None = None, min_delta: float = 0.0,
         best_path: str | Path | None = None, checkpoint_path: str | Path | None = None,
-        resume_from: str | Path | None = None, verbose: bool = False) -> History:
+        resume_from: str | Path | None = None, verbose: bool = False,
+        on_epoch_end: Callable[[_Record], None] | None = None) -> History:
     """Run up to `epochs` additional epochs and return the complete history.
 
     Use separate DataLoaders for training and validation. Stop after `patience`
@@ -278,11 +288,14 @@ def fit(model: Module, train_loader: DataLoader, optimizer: Optimizer, criterion
 
     To resume, pass either file to resume_from with the same model, data,
     criterion, optimizer and scheduler types, and fit settings. With verbose
-    enabled, print a summary after each epoch.
+    enabled, print a summary after each epoch. Call on_epoch_end with a copy
+    of each newly completed history row after saving any checkpoints.
     """
     _positive_int(epochs, "epochs")
     if not isinstance(verbose, bool):
         raise TypeError("verbose must be a boolean")
+    if on_epoch_end is not None and not callable(on_epoch_end):
+        raise TypeError("on_epoch_end must be None or a callable accepting one history row")
     if patience is not None:
         _positive_int(patience, "patience")
     min_delta = nonnegative(min_delta, "min_delta")
@@ -307,7 +320,7 @@ def fit(model: Module, train_loader: DataLoader, optimizer: Optimizer, criterion
     for _ in range(epochs):
         if history.stopped_early:
             break
-        row = {"epoch": len(history.epochs) + 1, "lr": optimizer.lr}
+        row: _Record = {"epoch": len(history.epochs) + 1, "lr": optimizer.lr}
         train = train_epoch(model, train_loader, optimizer, criterion, scheduler=scheduler,
                             scheduler_interval=scheduler_interval, max_grad_norm=max_grad_norm,
                             classification=classification)
@@ -332,4 +345,6 @@ def fit(model: Module, train_loader: DataLoader, optimizer: Optimizer, criterion
             _report(row)
             if history.stopped_early:
                 print(f"Early stopping at epoch {row['epoch']}. Best epoch {history.best_epoch}.")
+        if on_epoch_end is not None:
+            on_epoch_end(row.copy())
     return history

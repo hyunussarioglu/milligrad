@@ -104,13 +104,13 @@ counts across all batches, with macro averaging for the last three. Set
 sg.fit(model, train_loader, optimizer, criterion, epochs, *, val_loader=None,
        scheduler=None, scheduler_interval="batch", max_grad_norm=None,
        classification=None, patience=None, min_delta=0.0, best_path=None,
-       checkpoint_path=None, resume_from=None, verbose=False)
+       checkpoint_path=None, resume_from=None, verbose=False, on_epoch_end=None)
 ```
 
 Run up to `epochs` additional epochs (a positive integer). Use separate,
 nonempty `DataLoader` instances for training and optional validation. Start
 a fresh run at epoch boundaries. Scheduling, clipping and classification
-work as in `train_epoch`. Set `verbose=True` for a progress line each epoch.
+work as in `train_epoch`.
 
 The returned `sg.History` collects plain Python values. `sg.History()` starts
 empty.
@@ -121,6 +121,38 @@ empty.
 | `step` | Optimizer updates in this run, including restored epochs. |
 | `best_loss`, `best_epoch` | Lowest validation loss and the first epoch that reached it. Both are `None` without validation. |
 | `stopped_early` | Whether the run exhausted its patience. |
+
+### Report progress
+
+By default, `fit` trains quietly. Set `verbose=True` to print each completed
+epoch's number, cumulative step, starting learning rate and losses. For
+classification, the line also includes accuracy.
+
+For custom reporting, pass a function as `on_epoch_end`. For example, keep
+a separate list of validation scores to plot later.
+
+```pycon
+>>> scores = []
+>>> def log_accuracy(row):
+...     scores.append((row["epoch"], row["val_accuracy"]))
+>>> history = sg.fit(model, batches, optimizer, loss, epochs=2,
+...                  val_loader=validation, on_epoch_end=log_accuracy)
+>>> scores
+[(1, 1.0), (2, 1.0)]
+
+```
+
+The function receives a copy of the new history row after any checkpoints
+and progress output. Editing the copy leaves the history unchanged. Errors
+propagate to the caller. Resuming skips previously reported epochs, and you
+can change either reporting option when resuming.
+
+For exact replay, keep the callback from changing the model or the random
+state captured in the checkpoint. If a logger needs random numbers, give
+it a separate `random.Random` instance or use [`sg.seeded`](reproducibility.md#isolate-an-experiment)
+inside the callback.
+
+### Stop and resume training
 
 **Early stopping.** With validation, set `patience` to a positive integer.
 The first validation loss sets the reference. A decrease **greater than**

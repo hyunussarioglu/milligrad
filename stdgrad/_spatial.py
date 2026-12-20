@@ -17,7 +17,8 @@ def _image_shape(x: Tensor) -> tuple[int, int, int, int]:
     """Treat one CHW image as a batch of one without copying it."""
     if x.ndim not in (3, 4) or 0 in x.shape[-3:]:
         raise ValueError(f"Expected shape (C, H, W) or (N, C, H, W) with positive C, H, W, got {x.shape}")
-    return (1,) + x.shape if x.ndim == 3 else x.shape
+    channels, height, width = x.shape[-3:]
+    return (1 if x.ndim == 3 else x.shape[0]), channels, height, width
 
 
 def _windows(size, kernel, stride, padding, dilation):
