@@ -5,7 +5,7 @@ for versioning and the steps to build and verify a distribution.
 
 ## 0.1.0 (unreleased)
 
-First release candidate for the Milligrad tensor library. Requires Python
+First release candidate for the StdGrad tensor library. Requires Python
 3.10 or later and has no mandatory third-party runtime dependencies.
 
 ### Added
@@ -25,9 +25,12 @@ First release candidate for the Milligrad tensor library. Requires Python
 
 ### Packaging and compatibility
 
+- The distribution and Python package are both named `stdgrad`. If you used
+  an earlier checkout, reinstall in a fresh virtual environment and update
+  imports to `import stdgrad as sg` or `from stdgrad import Tensor`.
+  Existing JSON checkpoints need no conversion.
 - Package metadata lives in `pyproject.toml`. The wheel includes the Python
   library. The source archive also includes the tutorial, examples, datasets,
   tests and API reference.
-
 - `load_checkpoint` reads checkpoint formats 1 through 4. Use `fit` with
   `resume_from` for a version 4 training run with history and early stopping.

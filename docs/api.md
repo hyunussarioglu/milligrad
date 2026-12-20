@@ -1,9 +1,9 @@
-# Milligrad API
+# StdGrad API
 
 [Installation](../README.md#installation) · [Tutorial notebook](../examples/notebook_tutorial.ipynb) · [Changelog](../CHANGELOG.md)
 
-Use `import milligrad as mg`. All the names below are available directly on
-`mg`. Follow the topic links for signatures, shapes, return values and examples.
+Use `import stdgrad as sg`. All the names below are available directly on
+`sg`. Follow the topic links for signatures, shapes, return values and examples.
 
 | Topic | Public names |
 | --- | --- |
@@ -33,20 +33,20 @@ shape must be `(3, 1)` for mean squared error.
 
 ```pycon
 >>> import random
->>> import milligrad as mg
+>>> import stdgrad as sg
 >>> random.seed(42)
->>> x = mg.Tensor([[1, 0], [0, 1], [1, 1]])
->>> y = mg.Tensor([[1], [1], [2]])
->>> model = mg.Linear(2, 1)
->>> opt = mg.SGD(model.parameters(), lr=0.1)
->>> mse = mg.MSELoss()
+>>> x = sg.Tensor([[1, 0], [0, 1], [1, 1]])
+>>> y = sg.Tensor([[1], [1], [2]])
+>>> model = sg.Linear(2, 1)
+>>> opt = sg.SGD(model.parameters(), lr=0.1)
+>>> mse = sg.MSELoss()
 >>> opt.zero_grad()
 >>> loss = mse(model(x), y)
 >>> loss.backward(retain_graph=False)
 >>> model.w.grad.shape
 (2, 1)
 >>> opt.step()
->>> with mg.no_grad():
+>>> with sg.no_grad():
 ...     improved = mse(model(x), y).item() < loss.item()
 >>> improved
 True

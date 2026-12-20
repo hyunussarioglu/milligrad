@@ -4,8 +4,8 @@ import random
 
 import pytest
 
-from milligrad.data import Dataset, Subset, TensorDataset, random_split
-from milligrad.engine import Tensor
+from stdgrad.data import Dataset, Subset, TensorDataset, random_split
+from stdgrad.engine import Tensor
 
 
 def test_tensor_dataset_keeps_alignment_and_view_gradients():

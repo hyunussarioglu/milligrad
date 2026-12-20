@@ -1,24 +1,24 @@
 """
-Milligrad package initialization.
+StdGrad package initialization.
 """
 
-from milligrad.engine import Tensor
-from milligrad.grad_mode import is_grad_enabled, no_grad
-from milligrad.graph import to_dot
-from milligrad.nn import (
+from stdgrad.engine import Tensor
+from stdgrad.grad_mode import is_grad_enabled, no_grad
+from stdgrad.graph import to_dot
+from stdgrad.nn import (
     Module, Linear, Sequential, Embedding, LayerNorm, Dropout,
     Conv2d, MaxPool2d, AvgPool2d, BatchNorm2d, Flatten,
     ReLU, Tanh, Sigmoid, Softmax,
     scaled_dot_product_attention, MultiHeadAttention, TransformerEncoderBlock,
 )
-from milligrad.optim import Optimizer, SGD, Adam, AdamW
-from milligrad.clip import clip_grad_norm_, clip_grad_value_
-from milligrad.lr_scheduler import LRScheduler, StepLR, CosineAnnealingLR, LinearWarmup
-from milligrad.losses import MSELoss, CrossEntropyLoss
-from milligrad.data import Dataset, TensorDataset, Subset, random_split, DataLoader
-from milligrad.checkpoint import save_checkpoint, load_checkpoint
-from milligrad.metrics import ClassificationMetrics, accuracy, precision, recall, f1_score, confusion_matrix
-from milligrad.training import History, train_epoch, evaluate, fit
+from stdgrad.optim import Optimizer, SGD, Adam, AdamW
+from stdgrad.clip import clip_grad_norm_, clip_grad_value_
+from stdgrad.lr_scheduler import LRScheduler, StepLR, CosineAnnealingLR, LinearWarmup
+from stdgrad.losses import MSELoss, CrossEntropyLoss
+from stdgrad.data import Dataset, TensorDataset, Subset, random_split, DataLoader
+from stdgrad.checkpoint import save_checkpoint, load_checkpoint
+from stdgrad.metrics import ClassificationMetrics, accuracy, precision, recall, f1_score, confusion_matrix
+from stdgrad.training import History, train_epoch, evaluate, fit
 
 __version__ = "0.1.0"
 __author__ = "Hasan Yunus Sarıoğlu"

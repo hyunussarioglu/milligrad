@@ -2,7 +2,7 @@
 
 import random
 
-from milligrad import (
+from stdgrad import (
     Adam, CrossEntropyLoss, Dropout, Embedding, LayerNorm, Linear, Sequential,
     Softmax, Tensor, no_grad,
 )

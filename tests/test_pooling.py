@@ -4,8 +4,8 @@ import math
 
 import pytest
 
-from milligrad import Tensor, no_grad
-from milligrad.nn import AvgPool2d, MaxPool2d
+from stdgrad import Tensor, no_grad
+from stdgrad.nn import AvgPool2d, MaxPool2d
 
 
 def test_overlapping_max_windows_choose_the_first_tied_pixel():

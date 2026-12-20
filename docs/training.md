@@ -2,20 +2,20 @@
 
 [API index](api.md)
 
-Use `import milligrad as mg` and run the examples in order. The model learns
+Use `import stdgrad as sg` and run the examples in order. The model learns
 to predict whether a number is positive.
 
 ## Datasets and loaders
 
 | Call | Result |
 | --- | --- |
-| `mg.Dataset()` | Base class for custom datasets. Implement `__len__` and integer `__getitem__` to fetch one sample. |
-| `mg.TensorDataset(*tensors)` | Align one or more tensors by their common first dimension. Indexing returns a tuple of slices, even with one tensor. |
-| `mg.Subset(dataset, indices)` | Store the indices and fetch samples on demand. Order and repetitions are preserved. |
-| `mg.random_split(dataset, lengths, *, seed=None)` | Shuffle indices once and return a list of disjoint `Subset` objects. Supply nonnegative integer counts summing to `len(dataset)`. |
+| `sg.Dataset()` | Base class for custom datasets. Implement `__len__` and integer `__getitem__` to fetch one sample. |
+| `sg.TensorDataset(*tensors)` | Align one or more tensors by their common first dimension. Indexing returns a tuple of slices, even with one tensor. |
+| `sg.Subset(dataset, indices)` | Store the indices and fetch samples on demand. Order and repetitions are preserved. |
+| `sg.random_split(dataset, lengths, *, seed=None)` | Shuffle indices once and return a list of disjoint `Subset` objects. Supply nonnegative integer counts summing to `len(dataset)`. |
 
 ```python
-mg.DataLoader(dataset, batch_size=1, *, shuffle=False, drop_last=False,
+sg.DataLoader(dataset, batch_size=1, *, shuffle=False, drop_last=False,
               seed=None, collate_fn=None)
 ```
 
@@ -37,11 +37,11 @@ and returns the batch.
   the same samples in the same order and supply the same collation function.
 
 ```pycon
->>> import milligrad as mg
->>> train = mg.TensorDataset(mg.Tensor([[-2], [-1], [1], [2]]), mg.Tensor([0, 0, 1, 1]))
->>> valid = mg.TensorDataset(mg.Tensor([[-1.5], [1.5]]), mg.Tensor([0, 1]))
->>> batches = mg.DataLoader(train, batch_size=3)
->>> validation = mg.DataLoader(valid, batch_size=2)
+>>> import stdgrad as sg
+>>> train = sg.TensorDataset(sg.Tensor([[-2], [-1], [1], [2]]), sg.Tensor([0, 0, 1, 1]))
+>>> valid = sg.TensorDataset(sg.Tensor([[-1.5], [1.5]]), sg.Tensor([0, 1]))
+>>> batches = sg.DataLoader(train, batch_size=3)
+>>> validation = sg.DataLoader(valid, batch_size=2)
 >>> x, y = next(iter(batches))
 >>> x.shape, y.shape, len(batches)
 ((3, 1), (3,), 2)
@@ -55,13 +55,13 @@ and returns the batch.
 ## train_epoch and evaluate
 
 ```python
-mg.train_epoch(model, loader, optimizer, criterion, *, scheduler=None,
+sg.train_epoch(model, loader, optimizer, criterion, *, scheduler=None,
                scheduler_interval="batch", max_grad_norm=None, classification=None)
-mg.evaluate(model, loader, criterion, *, classification=None)
+sg.evaluate(model, loader, criterion, *, classification=None)
 ```
 
 Both functions consume any nonempty iterable of batches. Supply a tuple or
-list `(*inputs, targets)` per batch. Milligrad calls `model(*inputs)`, then
+list `(*inputs, targets)` per batch. StdGrad calls `model(*inputs)`, then
 `criterion(predictions, targets)`. The criterion must return a finite
 single-element tensor containing the batch **mean** loss.
 
@@ -87,13 +87,13 @@ counts across all batches, with macro averaging for the last three. Set
 ```pycon
 >>> import random
 >>> random.seed(42)
->>> model = mg.Linear(1, 2)
->>> optimizer = mg.SGD(model.parameters(), lr=0.5)
->>> loss = mg.CrossEntropyLoss()
->>> stats = mg.train_epoch(model, batches, optimizer, loss)
+>>> model = sg.Linear(1, 2)
+>>> optimizer = sg.SGD(model.parameters(), lr=0.5)
+>>> loss = sg.CrossEntropyLoss()
+>>> stats = sg.train_epoch(model, batches, optimizer, loss)
 >>> stats["samples"], stats["batches"]
 (4, 2)
->>> mg.evaluate(model, validation, loss)["accuracy"]
+>>> sg.evaluate(model, validation, loss)["accuracy"]
 1.0
 
 ```
@@ -101,7 +101,7 @@ counts across all batches, with macro averaging for the last three. Set
 ## fit and History
 
 ```python
-mg.fit(model, train_loader, optimizer, criterion, epochs, *, val_loader=None,
+sg.fit(model, train_loader, optimizer, criterion, epochs, *, val_loader=None,
        scheduler=None, scheduler_interval="batch", max_grad_norm=None,
        classification=None, patience=None, min_delta=0.0, best_path=None,
        checkpoint_path=None, resume_from=None, verbose=False)
@@ -112,7 +112,7 @@ nonempty `DataLoader` instances for training and optional validation. Start
 a fresh run at epoch boundaries. Scheduling, clipping and classification
 work as in `train_epoch`. Set `verbose=True` for a progress line each epoch.
 
-The returned `mg.History` collects plain Python values. `mg.History()` starts
+The returned `sg.History` collects plain Python values. `sg.History()` starts
 empty.
 
 | Attribute | Meaning |
@@ -145,11 +145,11 @@ scheduler interval, clipping bound, classification mode, patience and
 >>> from tempfile import TemporaryDirectory
 >>> with TemporaryDirectory() as folder:
 ...     path = Path(folder) / "latest.json"
-...     first = mg.fit(model, batches, optimizer, loss, epochs=2,
+...     first = sg.fit(model, batches, optimizer, loss, epochs=2,
 ...                    val_loader=validation, checkpoint_path=path)
-...     restored = mg.Linear(1, 2)
-...     opt = mg.SGD(restored.parameters())
-...     continued = mg.fit(restored, batches, opt, loss, epochs=1,
+...     restored = sg.Linear(1, 2)
+...     opt = sg.SGD(restored.parameters())
+...     continued = sg.fit(restored, batches, opt, loss, epochs=1,
 ...                        val_loader=validation, resume_from=path)
 >>> first.step, continued.step, continued.epochs[-1]["epoch"]
 (4, 6, 3)
@@ -159,11 +159,11 @@ scheduler interval, clipping bound, classification mode, patience and
 ## Classification metrics
 
 ```python
-mg.accuracy(predictions, targets)
-mg.precision(predictions, targets, *, num_classes=None, average="macro")
-mg.recall(predictions, targets, *, num_classes=None, average="macro")
-mg.f1_score(predictions, targets, *, num_classes=None, average="macro")
-mg.confusion_matrix(predictions, targets, num_classes=None)
+sg.accuracy(predictions, targets)
+sg.precision(predictions, targets, *, num_classes=None, average="macro")
+sg.recall(predictions, targets, *, num_classes=None, average="macro")
+sg.f1_score(predictions, targets, *, num_classes=None, average="macro")
+sg.confusion_matrix(predictions, targets, num_classes=None)
 ```
 
 Pass nonempty tensors with one class per sample. Predictions can be IDs
@@ -182,16 +182,16 @@ Supply a positive `num_classes` to include additional absent classes.
   proportional to actual class counts or `"micro"` to pool counts first.
   Each returns a float. `average=None` returns a list in class ID order.
 
-`mg.ClassificationMetrics(num_classes=None)` accumulates counts without
+`sg.ClassificationMetrics(num_classes=None)` accumulates counts without
 retaining input tensors. Call `update(predictions, targets)` for each batch.
 After at least one update, `compute(*, average="macro")` returns a dictionary
 of all four scores and `confusion_matrix()` returns the counts. Accuracy
 always stays scalar. Call `reset()` to clear counts and inferred class range.
 
 ```pycon
->>> scores = mg.ClassificationMetrics()
->>> scores.update(mg.Tensor([0, 1]), mg.Tensor([0, 1]))
->>> scores.update(mg.Tensor([1, 1]), mg.Tensor([0, 1]))
+>>> scores = sg.ClassificationMetrics()
+>>> scores.update(sg.Tensor([0, 1]), sg.Tensor([0, 1]))
+>>> scores.update(sg.Tensor([1, 1]), sg.Tensor([0, 1]))
 >>> scores.compute()["accuracy"], scores.compute(average=None)["recall"]
 (0.75, [0.5, 1.0])
 >>> scores.confusion_matrix().to_list()
@@ -202,8 +202,8 @@ always stays scalar. Call `reset()` to clear counts and inferred class range.
 ## Checkpoints
 
 ```python
-mg.save_checkpoint(path, model, optimizer=None, *, step=0, loader=None, scheduler=None)
-mg.load_checkpoint(path, model, optimizer=None, *, restore_rng=None,
+sg.save_checkpoint(path, model, optimizer=None, *, step=0, loader=None, scheduler=None)
+sg.load_checkpoint(path, model, optimizer=None, *, restore_rng=None,
                    loader=None, scheduler=None)
 ```
 
@@ -215,7 +215,7 @@ place, clears gradients and preserves the current training mode.
 
 | To restore | Pass when saving and loading |
 | --- | --- |
-| Weights for inference | A model with matching parameter and buffer names and shapes. Call `eval()` and use `mg.no_grad()` for prediction. |
+| Weights for inference | A model with matching parameter and buffer names and shapes. Call `eval()` and use `sg.no_grad()` for prediction. |
 | Training state | An optimizer of the same type with the same model parameters in the same order. This includes hyperparameters, buffers and Python's global random state. |
 | The next batch | A matching `loader`. Save after the update to resume even partway through an epoch. |
 | The next rate | A matching `scheduler` bound to the supplied optimizer. Save after advancing the schedule. Its position is independent of `step`. |

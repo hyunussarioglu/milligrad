@@ -1,7 +1,7 @@
 """Grouped 2D cross-correlation and its backward pass."""
 
-from milligrad._spatial import _image_shape, _windows
-from milligrad.engine import Storage, Tensor
+from stdgrad._spatial import _image_shape, _windows
+from stdgrad.engine import Storage, Tensor
 
 
 def _flat(tensor: Tensor) -> list[float]:

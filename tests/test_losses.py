@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from milligrad import CrossEntropyLoss, MSELoss, Tensor
+from stdgrad import CrossEntropyLoss, MSELoss, Tensor
 
 
 def test_mse_requires_matching_shapes():

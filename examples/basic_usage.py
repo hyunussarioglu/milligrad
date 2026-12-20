@@ -1,12 +1,12 @@
 """
-Milligrad Basic Usage Example
+StdGrad Basic Usage Example
 
 Demonstrates:
 - Tensor creation and ops
 - Mini neural network (Sequential, Linear, Tanh)
 - Inference without graph recording and training with a fresh graph per step
 """
-from milligrad import Tensor, Sequential, Linear, Tanh, Adam, MSELoss, no_grad
+from stdgrad import Tensor, Sequential, Linear, Tanh, Adam, MSELoss, no_grad
 
 
 def main():

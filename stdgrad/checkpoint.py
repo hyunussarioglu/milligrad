@@ -6,11 +6,11 @@ from pathlib import Path
 import random
 import tempfile
 
-from milligrad._state import finite_number, require_keys
-from milligrad.data import DataLoader
-from milligrad.lr_scheduler import LRScheduler
-from milligrad.nn import Module
-from milligrad.optim import Optimizer
+from stdgrad._state import finite_number, require_keys
+from stdgrad.data import DataLoader
+from stdgrad.lr_scheduler import LRScheduler
+from stdgrad.nn import Module
+from stdgrad.optim import Optimizer
 
 
 _VERSION = 1

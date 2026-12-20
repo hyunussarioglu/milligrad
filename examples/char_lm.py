@@ -3,7 +3,7 @@
 import argparse
 import random
 
-from milligrad import (
+from stdgrad import (
     Adam, CrossEntropyLoss, Embedding, LayerNorm, Linear, Module, Tensor,
     TransformerEncoderBlock, load_checkpoint, no_grad, save_checkpoint,
 )

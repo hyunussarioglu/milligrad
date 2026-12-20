@@ -2,21 +2,21 @@
 
 import pytest
 
-import milligrad as mg
+import stdgrad as sg
 
 torch = pytest.importorskip("torch", minversion="2.0")
 
 
 def parameters():
     values = ([1.5, -0.8], [-2.0], [0.4])
-    actual = [mg.Tensor(v, requires_grad=True) for v in values]
+    actual = [sg.Tensor(v, requires_grad=True) for v in values]
     reference = [torch.tensor(v, dtype=torch.float64, requires_grad=True) for v in values]
     return actual, reference
 
 
 def set_gradients(params, refs, gradients):
     for p, ref, grad in zip(params, refs, gradients, strict=True):
-        p.grad = mg.Tensor(grad) if grad is not None else None
+        p.grad = sg.Tensor(grad) if grad is not None else None
         ref.grad = torch.tensor(grad, dtype=torch.float64) if grad is not None else None
 
 
@@ -26,7 +26,7 @@ def test_adam_updates(name):
     options = dict(lr=0.03, betas=(0.8, 0.95), eps=1e-6)
     if name == "AdamW":
         options["weight_decay"] = 0.2
-    actual = getattr(mg, name)(params, **options)
+    actual = getattr(sg, name)(params, **options)
     reference = getattr(torch.optim, name)(refs, **options)
     # Missing gradients skip a parameter. Explicit zeros advance its step
     # counter and, for AdamW, still apply weight decay.
@@ -48,10 +48,10 @@ def test_clipping(norm):
     params, refs = parameters()
     set_gradients(params, refs, ([3.0, -4.0], [0.5], None))
     if norm is None:
-        mg.clip_grad_value_(params, 1.5)
+        sg.clip_grad_value_(params, 1.5)
         torch.nn.utils.clip_grad_value_(refs, 1.5)
     else:
-        actual = mg.clip_grad_norm_(params, 1.5, norm_type=norm)
+        actual = sg.clip_grad_norm_(params, 1.5, norm_type=norm)
         expected = torch.nn.utils.clip_grad_norm_(refs, 1.5, norm_type=norm)
         assert actual == pytest.approx(expected.item(), rel=1e-12)
     for p, ref in zip(params, refs):
@@ -68,14 +68,14 @@ def test_clipping(norm):
 ])
 def test_learning_rates(name, warmup_steps):
     params, refs = parameters()
-    opt = mg.SGD(params, lr=0.2)
+    opt = sg.SGD(params, lr=0.2)
     ref_opt = torch.optim.SGD(refs, lr=0.2)
     options = {
         "LinearWarmup": {},
         "StepLR": dict(step_size=2, gamma=0.4),
         "CosineAnnealingLR": dict(T_max=4, eta_min=0.01),
     }[name]
-    schedule = getattr(mg, name)(opt, warmup_steps=warmup_steps, start_factor=0.25, **options)
+    schedule = getattr(sg, name)(opt, warmup_steps=warmup_steps, start_factor=0.25, **options)
 
     lr = torch.optim.lr_scheduler
     phases = []

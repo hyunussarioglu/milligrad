@@ -11,7 +11,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = "milligrad"
+PACKAGE = "stdgrad"
 
 
 def check_contents(wheel, source):
@@ -46,16 +46,16 @@ from importlib.metadata import distribution
 from pathlib import Path
 import sys
 
-import milligrad as mg
+import stdgrad as sg
 
-dist = distribution(mg.__name__)
-assert dist.version == mg.__version__ == sys.argv[1]
-assert Path(mg.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
-assert all(hasattr(mg, name) for name in mg.__all__)
-x = mg.Tensor([2, 3], requires_grad=True)
+dist = distribution(sg.__name__)
+assert dist.version == sg.__version__ == sys.argv[1]
+assert Path(sg.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
+assert all(hasattr(sg, name) for name in sg.__all__)
+x = sg.Tensor([2, 3], requires_grad=True)
 (x ** 2).sum().backward()
 assert x.grad.to_list() == [4, 6]
-print(f"Imported {dist.name} {dist.version} from {mg.__file__}")
+print(f"Imported {dist.name} {dist.version} from {sg.__file__}")
 """
 
 

@@ -4,8 +4,8 @@ import math
 from copy import copy
 from typing import Callable
 
-from milligrad._state import finite_number, nonnegative, require_keys
-from milligrad.optim import Optimizer
+from stdgrad._state import finite_number, nonnegative, require_keys
+from stdgrad.optim import Optimizer
 
 
 def _steps(value: int, name: str, minimum: int = 0) -> None:
@@ -24,7 +24,7 @@ class LRScheduler:
 
     def __init__(self, optimizer: Optimizer, warmup_steps: int = 0, start_factor: float = 0.1) -> None:
         if not isinstance(optimizer, Optimizer):
-            raise TypeError("Expected a Milligrad optimizer")
+            raise TypeError("Expected a StdGrad optimizer")
         self.optimizer = optimizer
         self.base_lr = optimizer.lr
         self.last_epoch = 0

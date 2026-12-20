@@ -3,8 +3,8 @@
 import random
 from typing import Callable, Iterable, Iterator
 
-from milligrad._state import require_keys
-from milligrad.engine import Tensor
+from stdgrad._state import require_keys
+from stdgrad.engine import Tensor
 
 
 class Dataset:

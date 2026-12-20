@@ -2,7 +2,7 @@
 
 import sys
 
-from milligrad import Tensor, to_dot
+from stdgrad import Tensor, to_dot
 
 
 def test_shared_tensor_and_repeated_inputs():

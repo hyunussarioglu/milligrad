@@ -5,7 +5,7 @@ import math
 
 import pytest
 
-from milligrad import Adam, SGD, Tensor
+from stdgrad import Adam, SGD, Tensor
 
 
 @pytest.mark.parametrize("kind, options, buffers", [

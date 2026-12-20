@@ -3,7 +3,7 @@ requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "milligrad"
+name = "stdgrad"
 dynamic = ["version"]
 description = "A pure Python tensor autograd engine and neural network library for learning"
 readme = "docs/pypi.md"
@@ -20,10 +20,10 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/hyunussarioglu/milligrad"
-Documentation = "https://github.com/hyunussarioglu/milligrad/blob/main/docs/api.md"
-Issues = "https://github.com/hyunussarioglu/milligrad/issues"
-Changelog = "https://github.com/hyunussarioglu/milligrad/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/hyunussarioglu/stdgrad"
+Documentation = "https://github.com/hyunussarioglu/stdgrad/blob/main/docs/api.md"
+Issues = "https://github.com/hyunussarioglu/stdgrad/issues"
+Changelog = "https://github.com/hyunussarioglu/stdgrad/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
@@ -32,8 +32,8 @@ notebook = ["jupyterlab>=4", "ipykernel>=6"]
 release = ["build>=1.2", "twine>=6.1"]
 
 [tool.setuptools]
-packages = ["milligrad"]
+packages = ["stdgrad"]
 include-package-data = false
 
 [tool.setuptools.dynamic]
-version = {attr = "milligrad.__version__"}
+version = {attr = "stdgrad.__version__"}

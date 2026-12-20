@@ -1,7 +1,7 @@
 """
-Examples of edge-case broadcasting in Milligrad Tensors.
+Examples of edge-case broadcasting in StdGrad Tensors.
 """
-from milligrad import Tensor
+from stdgrad import Tensor
 
 def demo_broadcasting_edge_cases():
     print("== Broadcasting Edge Cases ==")

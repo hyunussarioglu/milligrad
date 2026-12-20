@@ -5,9 +5,9 @@ import sys
 from itertools import product
 from typing import Iterable
 
-from milligrad._state import finite_number, nonnegative
-from milligrad.engine import Tensor
-from milligrad.optim import _parameters_with_grad
+from stdgrad._state import finite_number, nonnegative
+from stdgrad.engine import Tensor
+from stdgrad.optim import _parameters_with_grad
 
 
 def _gradient_slots(parameters):

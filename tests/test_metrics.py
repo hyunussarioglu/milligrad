@@ -5,8 +5,8 @@ import weakref
 
 import pytest
 
-from milligrad.engine import Tensor
-from milligrad.metrics import (
+from stdgrad.engine import Tensor
+from stdgrad.metrics import (
     ClassificationMetrics, accuracy, confusion_matrix, f1_score, precision, recall,
 )
 

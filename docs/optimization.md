@@ -2,19 +2,19 @@
 
 [API index](api.md)
 
-Use `import milligrad as mg`. For a manual update, clear the old gradients,
+Use `import stdgrad as sg`. For a manual update, clear the old gradients,
 compute the loss, run `backward()`, optionally clip the gradients, and call
 `optimizer.step()`. Advance a scheduler last to set the rate for the next update.
 
 ```pycon
->>> import milligrad as mg
->>> w = mg.Tensor([3, 4], requires_grad=True)
->>> opt = mg.SGD([w], lr=0.1)
+>>> import stdgrad as sg
+>>> w = sg.Tensor([3, 4], requires_grad=True)
+>>> opt = sg.SGD([w], lr=0.1)
 >>> opt.zero_grad()
 >>> (w ** 2).sum().backward(retain_graph=False)
 >>> w.grad.to_list()
 [6.0, 8.0]
->>> mg.clip_grad_value_(opt.params, clip_value=5)
+>>> sg.clip_grad_value_(opt.params, clip_value=5)
 >>> opt.step()
 >>> w.to_list()
 [2.5, 3.5]
@@ -49,10 +49,10 @@ A missing gradient skips the parameter, including momentum and decay. A zero
 and use each parameter's own update count for bias correction.
 
 ```pycon
->>> import milligrad as mg
->>> a, b = mg.Tensor(10), mg.Tensor(10)
->>> opt = mg.AdamW([a, b], lr=0.1, weight_decay=0.5)
->>> a.grad = mg.Tensor(0)
+>>> import stdgrad as sg
+>>> a, b = sg.Tensor(10), sg.Tensor(10)
+>>> opt = sg.AdamW([a, b], lr=0.1, weight_decay=0.5)
+>>> a.grad = sg.Tensor(0)
 >>> opt.step()
 >>> a.item(), b.item(), opt.state_dict()['steps']
 (9.5, 10.0, [1, 0])
@@ -105,10 +105,10 @@ and finite, nonnegative `gamma` and `eta_min`.
 Here two warmup steps precede the first pair of constant-rate updates.
 
 ```pycon
->>> import milligrad as mg
->>> p = mg.Tensor(1, requires_grad=True)
->>> opt = mg.SGD([p], lr=0.8)
->>> schedule = mg.StepLR(opt, step_size=2, gamma=0.5, warmup_steps=2, start_factor=0.25)
+>>> import stdgrad as sg
+>>> p = sg.Tensor(1, requires_grad=True)
+>>> opt = sg.SGD([p], lr=0.8)
+>>> schedule = sg.StepLR(opt, step_size=2, gamma=0.5, warmup_steps=2, start_factor=0.25)
 >>> rates = []
 >>> for _ in range(5):
 ...     rates.append(opt.lr)

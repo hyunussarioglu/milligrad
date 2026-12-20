@@ -2,7 +2,7 @@
 
 import pytest
 
-from milligrad import Tensor, no_grad
+from stdgrad import Tensor, no_grad
 
 
 def test_stack_strided_views_in_logical_order():

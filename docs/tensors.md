@@ -2,16 +2,16 @@
 
 [API index](api.md)
 
-Use `import milligrad as mg` throughout this reference. A tensor holds numbers
+Use `import stdgrad as sg` throughout this reference. A tensor holds numbers
 arranged along zero or more axes. Autograd records how a result depends on
 its inputs so you can differentiate it later.
 
 ## Tensor
 
-`mg.Tensor(data, shape=None, strides=None, offset=0, requires_grad=False)`
+`sg.Tensor(data, shape=None, strides=None, offset=0, requires_grad=False)`
 
 Pass a number for a scalar, a list or tuple for a vector, or nested lists
-or tuples with matching lengths at each level for higher ranks. Milligrad
+or tuples with matching lengths at each level for higher ranks. StdGrad
 converts numbers to floats. Passing another tensor makes an independent
 copy without its gradient or computation history.
 
@@ -20,8 +20,8 @@ of its dimensions must equal the number of values. The shape `()` describes
 a scalar, `(1,)` a one-element vector and `(0,)` an empty vector.
 
 ```pycon
->>> import milligrad as mg
->>> x = mg.Tensor([1, 2, 3, 4, 5, 6], shape=(2, 3))
+>>> import stdgrad as sg
+>>> x = sg.Tensor([1, 2, 3, 4, 5, 6], shape=(2, 3))
 >>> x.shape, x.ndim, x.size, x.strides
 ((2, 3), 2, 6, (3, 1))
 >>> x[-1, 0].item()
@@ -43,10 +43,10 @@ a scalar, `(1,)` a one-element vector and `(0,)` an empty vector.
 
 | Call | Result |
 | --- | --- |
-| `mg.Tensor.zeros(shape)`, `mg.Tensor.ones(shape)` | A tensor filled with zeros or ones. |
-| `mg.Tensor.randn(shape)` | Samples from a standard normal distribution. |
-| `mg.Tensor.uniform(shape, low=-1.0, high=1.0)` | Uniform samples between the bounds. |
-| `mg.Tensor.stack(tensors)` | Copy a nonempty iterable of equally shaped tensors along a new leading axis. |
+| `sg.Tensor.zeros(shape)`, `sg.Tensor.ones(shape)` | A tensor filled with zeros or ones. |
+| `sg.Tensor.randn(shape)` | Samples from a standard normal distribution. |
+| `sg.Tensor.uniform(shape, low=-1.0, high=1.0)` | Uniform samples between the bounds. |
+| `sg.Tensor.stack(tensors)` | Copy a nonempty iterable of equally shaped tensors along a new leading axis. |
 
 The random factories use Python's `random` module. Call `random.seed(seed)`
 before construction for a repeatable sequence. Stacking preserves gradient
@@ -69,7 +69,7 @@ with integers and slices only. Use `reshape` to insert a length-one axis.
 | `x.flatten(start_dim=0, end_dim=-1)` | Merge an inclusive range of axes. Negative axes count from the end. A scalar becomes a vector of length one. |
 
 ```pycon
->>> batch = mg.Tensor.stack([x, x])
+>>> batch = sg.Tensor.stack([x, x])
 >>> batch.shape, batch.flatten(start_dim=1).shape
 ((2, 2, 3), (2, 6))
 >>> view = x.transpose(0, 1)
@@ -80,7 +80,7 @@ with integers and slices only. Use `reshape` to insert a length-one axis.
 
 ```
 
-For a custom layout, pass `x.storage` to `mg.Tensor` with a shape, one
+For a custom layout, pass `x.storage` to `sg.Tensor` with a shape, one
 integer stride per axis and an offset. Every reachable index must fit in
 storage. Use the view operations above to keep a gradient path back to `x`.
 
@@ -108,7 +108,7 @@ result drops these added axes, so two vectors produce a scalar. Both
 operands need at least one axis.
 
 ```pycon
->>> weights = mg.Tensor([1, 0, -1])
+>>> weights = sg.Tensor([1, 0, -1])
 >>> (batch @ weights).shape
 (2, 2)
 >>> (weights @ weights).item()
@@ -134,7 +134,7 @@ The last three operations reject reduction over an empty axis. A NaN in
 a group propagates to its minimum and maximum. `argmax` selects the first NaN.
 
 ```pycon
->>> scores = mg.Tensor([[2, 2, 1], [1, 3, 4]], requires_grad=True)
+>>> scores = sg.Tensor([[2, 2, 1], [1, 3, 4]], requires_grad=True)
 >>> scores.argmax(axis=-1).to_list()
 [0.0, 2.0]
 >>> scores.max(axis=1, keepdim=True).shape
@@ -160,7 +160,7 @@ before a new update. Gradient calculations themselves record no graph.
 or gradient. Here only the first factor contributes a derivative.
 
 ```pycon
->>> a = mg.Tensor(3, requires_grad=True)
+>>> a = sg.Tensor(3, requires_grad=True)
 >>> loss = a * a.detach()
 >>> loss.backward()
 >>> a.grad.item()
@@ -182,7 +182,7 @@ a detached tensor. Editing the raw `storage.data` list bypasses this check.
 
 ## no_grad
 
-`mg.no_grad()` pauses recording for new operations in a context manager or
+`sg.no_grad()` pauses recording for new operations in a context manager or
 as a decorator, including on async functions. Nested blocks restore the
 previous mode on exit. Explicitly constructed leaves keep their requested
 `requires_grad` value. For inference, also use `model.eval()` to switch
@@ -190,33 +190,33 @@ layers such as dropout and batch normalization to evaluation behavior.
 
 ## is_grad_enabled
 
-`mg.is_grad_enabled()` reports whether recording is enabled in the current
+`sg.is_grad_enabled()` reports whether recording is enabled in the current
 thread or async task. A differentiable operation records a graph only when
 recording is enabled and at least one input requires gradients.
 
 ```pycon
->>> with mg.no_grad():
+>>> with sg.no_grad():
 ...     y = a * a
-...     print(mg.is_grad_enabled(), y.requires_grad)
+...     print(sg.is_grad_enabled(), y.requires_grad)
 False False
->>> mg.is_grad_enabled(), a.requires_grad
+>>> sg.is_grad_enabled(), a.requires_grad
 (True, True)
 
 ```
 
 ## to_dot
 
-`mg.to_dot(output, *, names=None)` returns Graphviz DOT text. Pass a mapping
+`sg.to_dot(output, *, names=None)` returns Graphviz DOT text. Pass a mapping
 from tensors to display names to label nodes. Shared tensors appear once
 with one edge per use. For tensors with up to four elements the graph
 includes values and available gradients. Call after `backward()` while the
 graph is retained. Only rendering the text requires Graphviz.
 
 ```pycon
->>> z = mg.Tensor(4, requires_grad=True)
+>>> z = sg.Tensor(4, requires_grad=True)
 >>> square = z * z
 >>> square.backward()
->>> dot = mg.to_dot(square, names={z: "input", square: "square"})
+>>> dot = sg.to_dot(square, names={z: "input", square: "square"})
 >>> "grad=8" in dot, dot.count(" -> ")
 (True, 2)
 

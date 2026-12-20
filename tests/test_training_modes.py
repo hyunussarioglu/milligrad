@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from milligrad import Dropout, Linear, Module, Sequential, Tensor, no_grad
+from stdgrad import Dropout, Linear, Module, Sequential, Tensor, no_grad
 
 
 def test_modes_propagate_through_nested_and_shared_layers():

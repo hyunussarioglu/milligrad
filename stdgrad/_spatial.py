@@ -1,6 +1,6 @@
 """Shared image layouts and sliding windows for convolution and pooling."""
 
-from milligrad.engine import Tensor
+from stdgrad.engine import Tensor
 
 
 def _pair(value, name: str, *, allow_zero: bool = False) -> tuple[int, int]:

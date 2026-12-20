@@ -2,7 +2,7 @@
 
 import pytest
 
-from milligrad import Tensor
+from stdgrad import Tensor
 
 
 @pytest.mark.parametrize("data, shape", [

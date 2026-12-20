@@ -4,8 +4,8 @@ import math
 
 import pytest
 
-from milligrad import Tensor, no_grad
-from milligrad.nn import Embedding
+from stdgrad import Tensor, no_grad
+from stdgrad.nn import Embedding
 
 
 def test_strided_indices_gather_rows_and_accumulate_repeated_gradients():

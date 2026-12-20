@@ -1,7 +1,7 @@
-# Milligrad
+# StdGrad
 
 Learn how automatic differentiation works by training a small neural network
-and following the gradient through the Python code. Milligrad runs on the CPU
+and following the gradient through the Python code. StdGrad runs on the CPU
 with **Python 3.10 or newer** and has **no required third-party dependencies**.
 It extends the ideas in [Micrograd](https://github.com/karpathy/micrograd)
 to multidimensional tensors, broadcasting and batched neural networks.
@@ -10,13 +10,13 @@ to multidimensional tensors, broadcasting and batched neural networks.
 
 ## Installation
 
-Install from a checkout in a fresh virtual environment. This also gives you
-the bundled examples, datasets and tutorial. The first release is still in
-preparation.
+Install `stdgrad` from a checkout in a fresh virtual environment while
+the first release is in preparation. The checkout includes the examples,
+datasets and tutorial.
 
 ```bash
-git clone https://github.com/hyunussarioglu/milligrad.git
-cd milligrad
+git clone https://github.com/hyunussarioglu/stdgrad.git
+cd stdgrad
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -e .
@@ -60,9 +60,9 @@ Here the two rows share a bias. The derivative of each squared term is twice
 its shifted input. The bias receives both contributions.
 
 ```pycon
->>> import milligrad as mg
->>> x = mg.Tensor([[1], [2]], requires_grad=True)
->>> bias = mg.Tensor(0.5, requires_grad=True)
+>>> import stdgrad as sg
+>>> x = sg.Tensor([[1], [2]], requires_grad=True)
+>>> bias = sg.Tensor(0.5, requires_grad=True)
 >>> loss = ((x + bias) ** 2).sum()
 >>> loss.backward()
 >>> x.grad.to_list()
@@ -77,11 +77,11 @@ its shifted input. The bias receives both contributions.
 Pick the class with the highest score in each row with `argmax(axis=-1)`.
 Ties go to the first index. Omitting `axis` gives the first maximum's flat
 index in logical row-major order, including for transposed and reversed views.
-Indices are stored in a tensor without gradient history. Milligrad stores
+Indices are stored in a tensor without gradient history. StdGrad stores
 numbers as floats, so use `int(index.item())` to index a Python list.
 
 ```pycon
->>> from milligrad import Tensor
+>>> from stdgrad import Tensor
 >>> scores = Tensor([[1, 4, 4], [3, -1, -1]], requires_grad=True)
 >>> scores.argmax(axis=-1).to_list()
 [1.0, 0.0]
@@ -111,15 +111,15 @@ The model normalizes that vector and produces four scores, one per season.
 
 ```pycon
 >>> import random
->>> import milligrad as mg
+>>> import stdgrad as sg
 >>> random.seed(42)
->>> current = mg.Tensor([0, 1, 2, 3])
->>> following = mg.Tensor([1, 2, 3, 0])
->>> model = mg.Sequential(
-...     mg.Embedding(4, 8), mg.LayerNorm(8), mg.Dropout(0.2), mg.Linear(8, 4)
+>>> current = sg.Tensor([0, 1, 2, 3])
+>>> following = sg.Tensor([1, 2, 3, 0])
+>>> model = sg.Sequential(
+...     sg.Embedding(4, 8), sg.LayerNorm(8), sg.Dropout(0.2), sg.Linear(8, 4)
 ... )
->>> optimizer = mg.Adam(model.parameters(), lr=0.04)
->>> criterion = mg.CrossEntropyLoss()
+>>> optimizer = sg.Adam(model.parameters(), lr=0.04)
+>>> criterion = sg.CrossEntropyLoss()
 >>> for step in range(20):
 ...     optimizer.zero_grad()
 ...     loss = criterion(model(current), following)
@@ -135,8 +135,8 @@ the scores into probabilities.
 ```pycon
 >>> model.eval().training
 False
->>> with mg.no_grad():
-...     probabilities = mg.Softmax()(model(current))
+>>> with sg.no_grad():
+...     probabilities = sg.Softmax()(model(current))
 >>> [row.index(max(row)) for row in probabilities.to_list()]
 [1, 2, 3, 0]
 
@@ -168,14 +168,14 @@ tuple, even when the dataset contains just one tensor. `DataLoader` fetches
 samples on demand and stacks each field along a new batch dimension.
 
 ```pycon
->>> import milligrad as mg
->>> x = mg.Tensor([[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]])
->>> y = mg.Tensor([0, 1, 0, 1, 0])
->>> data = mg.TensorDataset(x, y)
->>> batches = mg.DataLoader(data, batch_size=2)
+>>> import stdgrad as sg
+>>> x = sg.Tensor([[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]])
+>>> y = sg.Tensor([0, 1, 0, 1, 0])
+>>> data = sg.TensorDataset(x, y)
+>>> batches = sg.DataLoader(data, batch_size=2)
 >>> [(features.shape, labels.shape) for features, labels in batches]
 [((2, 2), (2,)), ((2, 2), (2,)), ((1, 2), (1,))]
->>> train, valid = mg.random_split(data, [3, 2], seed=42)
+>>> train, valid = sg.random_split(data, [3, 2], seed=42)
 >>> len(train), len(valid)
 (3, 2)
 
@@ -183,7 +183,7 @@ samples on demand and stacks each field along a new batch dimension.
 
 `random_split` returns disjoint `Subset` objects without copying the samples.
 Supply one nonnegative count per split, adding up to the dataset size. To
-shuffle training batches, use `mg.DataLoader(train, batch_size=2, shuffle=True, seed=7)`.
+shuffle training batches, use `sg.DataLoader(train, batch_size=2, shuffle=True, seed=7)`.
 The same seed reproduces the sequence of epoch orders independently of dropout.
 
 - Each pass keeps the final short batch unless you set `drop_last=True`.
@@ -203,19 +203,19 @@ last training batch contains just one sample.
 
 ```pycon
 >>> import random
->>> import milligrad as mg
+>>> import stdgrad as sg
 >>> random.seed(42)
->>> train = mg.TensorDataset(mg.Tensor([[-2], [-1], [1], [2]]), mg.Tensor([0, 0, 1, 1]))
->>> valid = mg.TensorDataset(mg.Tensor([[-1.5], [1.5]]), mg.Tensor([0, 1]))
->>> batches = mg.DataLoader(train, batch_size=3, shuffle=True, seed=7)
->>> validation = mg.DataLoader(valid, batch_size=2)
->>> model = mg.Linear(1, 2)
->>> opt = mg.SGD(model.parameters(), lr=0.5)
->>> loss = mg.CrossEntropyLoss()
->>> history = mg.fit(model, batches, opt, loss, epochs=4, val_loader=validation)
+>>> train = sg.TensorDataset(sg.Tensor([[-2], [-1], [1], [2]]), sg.Tensor([0, 0, 1, 1]))
+>>> valid = sg.TensorDataset(sg.Tensor([[-1.5], [1.5]]), sg.Tensor([0, 1]))
+>>> batches = sg.DataLoader(train, batch_size=3, shuffle=True, seed=7)
+>>> validation = sg.DataLoader(valid, batch_size=2)
+>>> model = sg.Linear(1, 2)
+>>> opt = sg.SGD(model.parameters(), lr=0.5)
+>>> loss = sg.CrossEntropyLoss()
+>>> history = sg.fit(model, batches, opt, loss, epochs=4, val_loader=validation)
 >>> history.step, history.epochs[-1]["val_accuracy"]
 (8, 1.0)
->>> mg.evaluate(model, validation, loss)["f1_score"]
+>>> sg.evaluate(model, validation, loss)["f1_score"]
 1.0
 
 ```
@@ -225,8 +225,8 @@ Each row of `history.epochs` records the one-based `epoch`, cumulative optimizer
 `verbose=True` to print progress each epoch. Start `fit` with separate
 `DataLoader` instances at epoch boundaries.
 
-For direct control, call `mg.train_epoch(model, batches, opt, loss)` and
-`mg.evaluate(model, validation, loss)`. Both consume the remaining batches of
+For direct control, call `sg.train_epoch(model, batches, opt, loss)` and
+`sg.evaluate(model, validation, loss)`. Both consume the remaining batches of
 one epoch. They accept iterables of `(*inputs, targets)` and return `samples`,
 `batches` and mean `loss` weighted by sample count. Training scores use the
 predictions from before each update. Evaluation disables gradient recording
@@ -248,10 +248,10 @@ shape `(N, C)` and one target ID per example. Confusion matrix rows represent
 actual classes and columns represent predictions.
 
 ```pycon
->>> predictions, targets = mg.Tensor([0, 1, 1]), mg.Tensor([0, 0, 1])
->>> mg.confusion_matrix(predictions, targets).to_list()
+>>> predictions, targets = sg.Tensor([0, 1, 1]), sg.Tensor([0, 0, 1])
+>>> sg.confusion_matrix(predictions, targets).to_list()
 [[1.0, 1.0], [0.0, 1.0]]
->>> mg.recall(predictions, targets, average=None)
+>>> sg.recall(predictions, targets, average=None)
 [0.5, 1.0]
 
 ```
@@ -261,7 +261,7 @@ Precision, recall and F1 support `average="macro"` (equal class weights),
 (one value per class). Undefined scores are zero. With class IDs, the range
 starts at zero and includes the largest ID observed. Pass `num_classes` to
 include unseen classes. For streaming metrics, call `update(predictions, targets)`
-on a `mg.ClassificationMetrics()` instance for each batch, then `compute()` or
+on a `sg.ClassificationMetrics()` instance for each batch, then `compute()` or
 `confusion_matrix()`. Call `reset()` before the next epoch.
 
 #### Early stopping and resuming a run
@@ -273,15 +273,15 @@ epochs, saving the best and latest states in separate files.
 ```python
 options = dict(val_loader=validation, patience=3, min_delta=0.001,
                best_path="best.json", checkpoint_path="latest.json")
-history = mg.fit(model, batches, opt, loss, epochs=10, verbose=True, **options)
+history = sg.fit(model, batches, opt, loss, epochs=10, verbose=True, **options)
 print(history.best_epoch, history.best_loss, history.stopped_early)
 
 # Continue the same run for up to five additional epochs.
-history = mg.fit(model, batches, opt, loss, epochs=5, resume_from="latest.json", **options)
+history = sg.fit(model, batches, opt, loss, epochs=5, resume_from="latest.json", **options)
 
 # Load the best weights for inference without changing the training model.
-best = mg.Linear(1, 2).eval()
-mg.load_checkpoint("best.json", best)
+best = sg.Linear(1, 2).eval()
+sg.load_checkpoint("best.json", best)
 ```
 
 `best_path` saves every strictly lower validation loss. The model keeps its
@@ -322,15 +322,15 @@ sets the initial rate when constructed. Call `scheduler.step()` after the
 optimizer update to set the **next** rate.
 
 ```pycon
->>> import milligrad as mg
->>> w = mg.Tensor([3, 4], requires_grad=True)
->>> optimizer = mg.AdamW([w], lr=0.04, weight_decay=0.01)
->>> scheduler = mg.StepLR(optimizer, step_size=3, gamma=0.5, warmup_steps=2, start_factor=0.25)
+>>> import stdgrad as sg
+>>> w = sg.Tensor([3, 4], requires_grad=True)
+>>> optimizer = sg.AdamW([w], lr=0.04, weight_decay=0.01)
+>>> scheduler = sg.StepLR(optimizer, step_size=3, gamma=0.5, warmup_steps=2, start_factor=0.25)
 >>> scheduler.get_last_lr()
 [0.01]
 >>> optimizer.zero_grad()
 >>> (w ** 2).sum().backward()
->>> mg.clip_grad_norm_([w], max_norm=1.0)
+>>> sg.clip_grad_norm_([w], max_norm=1.0)
 10.0
 >>> optimizer.step()
 >>> scheduler.step()
@@ -341,14 +341,14 @@ optimizer update to set the **next** rate.
 
 - `clip_grad_norm_` returns the global norm **before** scaling. It defaults to
   the L2 norm and accepts any positive `norm_type` or `math.inf`. To clamp
-  each gradient component separately, use `mg.clip_grad_value_([w], 0.5)`.
+  each gradient component separately, use `sg.clip_grad_value_([w], 0.5)`.
   Both skip missing gradients, count shared storage once, and reject nonfinite
   gradients before writing by default.
 - Use one scheduler step per batch or per epoch. All durations use that unit.
   Warmup starts at `lr * start_factor` and reaches `lr` after `warmup_steps`
-  calls. `mg.LinearWarmup(optimizer, warmup_steps=5)` holds that rate afterward.
+  calls. `sg.LinearWarmup(optimizer, warmup_steps=5)` holds that rate afterward.
 - `StepLR` multiplies the rate by `gamma` every `step_size` calls after warmup.
-  `mg.CosineAnnealingLR(optimizer, T_max=40, eta_min=0.004, warmup_steps=8)`
+  `sg.CosineAnnealingLR(optimizer, T_max=40, eta_min=0.004, warmup_steps=8)`
   reaches its minimum on call 48 and starts rising again on call 49.
   Both schedules default to zero warmup steps.
 
@@ -366,20 +366,20 @@ writers. Each image has one channel and 8×8 pixels. The model learns six
 filters, pools each feature map down to 4×4, then predicts one of ten digits.
 
 ```pycon
->>> import milligrad as mg
->>> model = mg.Sequential(
-...     mg.Conv2d(1, 6, kernel_size=3, padding=1, bias=False),
-...     mg.BatchNorm2d(6),
-...     mg.ReLU(),
-...     mg.MaxPool2d(2),
-...     mg.Flatten(),
-...     mg.Linear(6 * 4 * 4, 10),
+>>> import stdgrad as sg
+>>> model = sg.Sequential(
+...     sg.Conv2d(1, 6, kernel_size=3, padding=1, bias=False),
+...     sg.BatchNorm2d(6),
+...     sg.ReLU(),
+...     sg.MaxPool2d(2),
+...     sg.Flatten(),
+...     sg.Linear(6 * 4 * 4, 10),
 ... )
->>> images = mg.Tensor.randn((4, 1, 8, 8))
+>>> images = sg.Tensor.randn((4, 1, 8, 8))
 >>> logits = model(images)
 >>> logits.shape
 (4, 10)
->>> loss = mg.CrossEntropyLoss()(logits, mg.Tensor([3, 8, 0, 6]))
+>>> loss = sg.CrossEntropyLoss()(logits, sg.Tensor([3, 8, 0, 6]))
 >>> loss.backward(retain_graph=False)
 >>> model.layers[0].weight.grad.shape
 (6, 1, 3, 3)
@@ -403,7 +403,7 @@ Spatial settings accept an integer or a `(height, width)` pair.
   to use them for prediction. With `track_running_stats=False`, both modes
   use current batch statistics. This requires more than one value per
   channel for nonempty inputs.
-- `mg.Flatten()` preserves the batch dimension. `x.flatten()` merges
+- `sg.Flatten()` preserves the batch dimension. `x.flatten()` merges
   all dimensions by default. Both accept inclusive `start_dim` and
   `end_dim` arguments and preserve logical order on sliced inputs.
 
@@ -415,18 +415,18 @@ With equal scores, each query receives the average of all visible values.
 Setting `causal=True` hides future keys, turning that average into a running mean.
 
 ```pycon
->>> import milligrad as mg
->>> q = k = mg.Tensor.zeros((3, 2))
->>> v = mg.Tensor([[2], [4], [12]])
->>> mg.scaled_dot_product_attention(q, k, v).to_list()
+>>> import stdgrad as sg
+>>> q = k = sg.Tensor.zeros((3, 2))
+>>> v = sg.Tensor([[2], [4], [12]])
+>>> sg.scaled_dot_product_attention(q, k, v).to_list()
 [[6.0], [6.0], [6.0]]
->>> mg.scaled_dot_product_attention(q, k, v, causal=True).to_list()
+>>> sg.scaled_dot_product_attention(q, k, v, causal=True).to_list()
 [[2.0], [3.0], [6.0]]
 
 ```
 
 `MultiHeadAttention` learns separate query, key, and value projections.
-Each head attends independently. With `layer = mg.MultiHeadAttention(8, 2)`,
+Each head attends independently. With `layer = sg.MultiHeadAttention(8, 2)`,
 call `layer(x)` for self-attention or
 `layer(query, key, value)` for cross-attention. The embedding width must be
 divisible by the number of heads. Inputs can be a single sequence
@@ -437,9 +437,9 @@ two stages, self-attention and a feed-forward network with ReLU. Each stage
 adds its output back to its input, so you can stack blocks with `Sequential`.
 
 ```pycon
->>> block = mg.TransformerEncoderBlock(8, num_heads=2, ff_dim=16, causal=True)
->>> tokens = mg.Tensor([[0, 1, 2], [2, 1, 0]])
->>> x = mg.Embedding(3, 8)(tokens)
+>>> block = sg.TransformerEncoderBlock(8, num_heads=2, ff_dim=16, causal=True)
+>>> tokens = sg.Tensor([[0, 1, 2], [2, 1, 0]])
+>>> x = sg.Embedding(3, 8)(tokens)
 >>> block(x).shape
 (2, 3, 8)
 
@@ -491,8 +491,8 @@ first name. In custom modules, include any standalone trainable tensors in
 `parameters()` alongside the parameters of child modules.
 
 ```pycon
->>> import milligrad as mg
->>> model = mg.Sequential(mg.Linear(2, 3), mg.ReLU(), mg.Linear(3, 1))
+>>> import stdgrad as sg
+>>> model = sg.Sequential(sg.Linear(2, 3), sg.ReLU(), sg.Linear(3, 1))
 >>> weights = model.state_dict()
 >>> list(weights)
 ['0.w', '0.b', '2.w', '2.b']
@@ -508,33 +508,33 @@ and `scheduler=` to save the next learning rate and schedule. Recreate the same
 architecture, optimizer type and parameter order before loading.
 
 ```python
-import milligrad as mg
+import stdgrad as sg
 
-data = mg.TensorDataset(mg.Tensor([[1, 2], [2, 3], [3, 4]]), mg.Tensor([0, 1, 0]))
-batches = mg.DataLoader(data, batch_size=2, shuffle=True, seed=7)
-model = mg.Linear(2, 2)
-optimizer = mg.AdamW(model.parameters(), lr=0.01)
-schedule = mg.StepLR(optimizer, step_size=1, gamma=0.5)
+data = sg.TensorDataset(sg.Tensor([[1, 2], [2, 3], [3, 4]]), sg.Tensor([0, 1, 0]))
+batches = sg.DataLoader(data, batch_size=2, shuffle=True, seed=7)
+model = sg.Linear(2, 2)
+optimizer = sg.AdamW(model.parameters(), lr=0.01)
+schedule = sg.StepLR(optimizer, step_size=1, gamma=0.5)
 x, y = next(iter(batches))
-loss = mg.CrossEntropyLoss()(model(x), y)
+loss = sg.CrossEntropyLoss()(model(x), y)
 loss.backward(retain_graph=False)
 optimizer.step()
 schedule.step()
-mg.save_checkpoint("training.json", model, optimizer, step=1, loader=batches, scheduler=schedule)
+sg.save_checkpoint("training.json", model, optimizer, step=1, loader=batches, scheduler=schedule)
 
-restored = mg.Linear(2, 2)
-opt = mg.AdamW(restored.parameters())
-resumed = mg.StepLR(opt, step_size=1)
-remaining = mg.DataLoader(data, batch_size=2, shuffle=True)
-completed = mg.load_checkpoint("training.json", restored, opt, loader=remaining, scheduler=resumed)
+restored = sg.Linear(2, 2)
+opt = sg.AdamW(restored.parameters())
+resumed = sg.StepLR(opt, step_size=1)
+remaining = sg.DataLoader(data, batch_size=2, shuffle=True)
+completed = sg.load_checkpoint("training.json", restored, opt, loader=remaining, scheduler=resumed)
 assert completed == 1 and opt.lr == 0.005
 x, y = next(iter(remaining))
 assert x.shape == (1, 2)  # The final sample in the saved epoch
 ```
 
 - For inference, pass just the path and model when loading. Use
-  `restored.eval()` and `mg.no_grad()` for prediction. To save just the
-  weights, use `mg.save_checkpoint("weights.json", model)`.
+  `restored.eval()` and `sg.no_grad()` for prediction. To save just the
+  weights, use `sg.save_checkpoint("weights.json", model)`.
 - A training checkpoint includes the optimizer settings, buffers, update
   counters, and Python's global random state. This lets dropout
   continue with the same draws. Pass `restore_rng=False` to keep your current
@@ -547,10 +547,10 @@ assert x.shape == (1, 2)  # The final sample in the saved epoch
   `load_checkpoint` can read these files directly for inference.
 - Saving a scheduler with `save_checkpoint` uses version 3. Earlier files remain readable
   without `scheduler=`. For old Adam snapshots with only a global update
-  count, Milligrad initializes each parameter's counter from that count.
+  count, StdGrad initializes each parameter's counter from that count.
 - Loader state contains the shuffle seed, epoch, next batch and batching
   settings. Recreate the same dataset, sample order, split and collation
-  function. Milligrad checks dataset length and batching options, but the
+  function. StdGrad checks dataset length and batching options, but the
   checkpoint contains no samples. You can also use `loader.state_dict()`
   and `loader.load_state_dict()` independently.
 - Loading validates the requested state before changing live objects. It
@@ -559,7 +559,7 @@ assert x.shape == (1, 2)  # The final sample in the saved epoch
 
 ## Key Differences from Micrograd
 
-| Feature | Micrograd | Milligrad |
+| Feature | Micrograd | StdGrad |
 |---------|-----------|-----------|
 | **Tensor Type** | Scalars only | N-dimensional tensors |
 | **Broadcasting** | Not supported | Full NumPy-style broadcasting |
@@ -578,7 +578,7 @@ assert x.shape == (1, 2)  # The final sample in the saved epoch
 <summary>Source map</summary>
 
 ```
-milligrad/
+stdgrad/
 ├── __init__.py        # Package initialization and exports
 ├── _convolution.py    # Grouped image filters and gradients
 ├── _pooling.py        # Spatial max and average pooling
@@ -623,7 +623,7 @@ README.md              # Installation and worked examples
 Tensors store values in a flat array and locate elements using strides.
 
 ```python
-from milligrad import Tensor
+from stdgrad import Tensor
 
 # 2x3 tensor with standard row-major layout
 t = Tensor([[1, 2, 3], [4, 5, 6]])
@@ -641,7 +641,7 @@ subset of its parent's storage, including elements in reverse order.
 Shapes broadcast along matching trailing dimensions or dimensions of size one.
 
 ```python
-from milligrad import Tensor
+from stdgrad import Tensor
 
 a = Tensor([[1, 2, 3]])           # shape (1, 3)
 b = Tensor([[1], [2], [3]])       # shape (3, 1)
@@ -653,7 +653,7 @@ c = a + b                          # broadcasts to shape (3, 3)
 The backward pass visits operations in reverse topological order. Gradients flow to tensors with `requires_grad=True`.
 
 ```python
-from milligrad import Tensor
+from stdgrad import Tensor
 
 a = Tensor([[1.0, 2.0]])
 a.requires_grad = True  # Opt in to gradient tracking
@@ -681,7 +681,7 @@ row element three times and each column element twice. The backward pass
 sums those contributions into each input's original shape.
 
 ```pycon
->>> from milligrad import Tensor
+>>> from stdgrad import Tensor
 >>> a = Tensor([[1, 2]], requires_grad=True)
 >>> b = Tensor([[1], [2], [3]], requires_grad=True)
 >>> c = a + b
@@ -701,7 +701,7 @@ Use `no_grad()` for inference. New results have no history, and the original
 parameters are still ready for training when the block ends.
 
 ```pycon
->>> from milligrad import Tensor, is_grad_enabled, no_grad
+>>> from stdgrad import Tensor, is_grad_enabled, no_grad
 >>> x = Tensor(3.0, requires_grad=True)
 >>> with no_grad():
 ...     prediction = x * x
@@ -730,7 +730,7 @@ the first factor contributes a derivative, so the gradient is 3.
 
 A detached tensor shares storage, shape, strides, and offset with the original.
 Use `Tensor(x)` for an independent copy. Avoid editing shared data between
-forward and backward passes. Milligrad checks writes through `storage[i]`
+forward and backward passes. StdGrad checks writes through `storage[i]`
 for saved values, but direct edits to the raw `storage.data` list bypass the check.
 
 ### 6. Inspect and release the graph
@@ -742,7 +742,7 @@ gradients, `3 + 5 = 8`.
 
 ![The bias gradient is 8 and the two input gradients are 3 and 5.](examples/autograd_graph.svg)
 
-Import `to_dot` from `milligrad` and call `to_dot(loss, names={x: "x", loss: "loss"})`
+Import `to_dot` from `stdgrad` and call `to_dot(loss, names={x: "x", loss: "loss"})`
 to get Graphviz DOT text. Call it after `backward()` to see gradients for tensors with up to four
 elements. You can generate the text with Python alone. To render an SVG,
 install [Graphviz](https://graphviz.org/download/) and run the example
@@ -763,7 +763,7 @@ operation raises `RuntimeError` and requires a fresh forward pass.
 
 ## Performance and benchmarks
 
-Milligrad uses pure Python. Contiguous operations read flat storage directly.
+StdGrad uses pure Python. Contiguous operations read flat storage directly.
 Broadcasting uses a zero stride along repeated dimensions, so adding a row
 of biases to a batch needs no expanded copy. Matrix multiplication reuses a
 single row across the columns of the right operand and accumulates each dot
@@ -815,9 +815,9 @@ clipped gradients, and learning rates through warmup and decay.
 The [resume tests](tests/test_fit_resume.py) compare an uninterrupted run
 with a restart using dropout, shuffled loaders, a scheduler and early stopping.
 
-## Demo: Milligrad vs PyTorch
+## Compare StdGrad with PyTorch
 
-Run the same two-layer network in Milligrad and PyTorch after copying
+Run the same two-layer network in StdGrad and PyTorch after copying
 the initial weights and biases. The script reports both losses and their
 absolute difference at each step. Small differences are expected from
 floating-point arithmetic.
@@ -874,5 +874,5 @@ for building and checking both distribution formats.
 
 ## License
 
-Milligrad code is available under the MIT License. The [Iris dataset](examples/data/README.md)
+StdGrad code is available under the MIT License. The [Iris dataset](examples/data/README.md)
 and [handwritten digit subsets](examples/data/digits.md) are distributed under CC BY 4.0.

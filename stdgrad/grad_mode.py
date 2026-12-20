@@ -6,7 +6,7 @@ from functools import wraps
 from inspect import iscoroutinefunction
 
 
-_no_grad_depth = ContextVar("milligrad_no_grad_depth", default=0)
+_no_grad_depth = ContextVar("stdgrad_no_grad_depth", default=0)
 
 
 def is_grad_enabled() -> bool:

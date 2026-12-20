@@ -5,7 +5,7 @@ import random
 
 import pytest
 
-from milligrad import (
+from stdgrad import (
     MultiHeadAttention, Tensor, TransformerEncoderBlock, no_grad,
     scaled_dot_product_attention,
 )

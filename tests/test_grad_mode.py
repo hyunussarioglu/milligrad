@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from milligrad import Linear, Tensor, is_grad_enabled, no_grad
+from stdgrad import Linear, Tensor, is_grad_enabled, no_grad
 
 
 def assert_untracked(tensor):

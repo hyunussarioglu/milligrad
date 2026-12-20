@@ -1,12 +1,14 @@
 # Preparing a release
 
-Use one name for the repository, Python import and distribution. Verify
-the project name and ownership on PyPI and TestPyPI before the first
-upload. An absent listing does not reserve a name.
+Use `stdgrad` for the repository, Python import and distribution. Before
+the first upload, verify the project links and check the name and ownership
+on [PyPI](https://pypi.org/project/stdgrad/) and
+[TestPyPI](https://test.pypi.org/project/stdgrad/). An absent listing
+does not reserve a name.
 
 ## Version and release notes
 
-Use the literal `__version__` in [milligrad/__init__.py](../milligrad/__init__.py)
+Use the literal `__version__` in [stdgrad/__init__.py](../stdgrad/__init__.py)
 as the single source for build metadata. Use `MAJOR.MINOR.PATCH` versions
 and tag the matching commit `vMAJOR.MINOR.PATCH`.
 
@@ -49,7 +51,7 @@ version and import location, checks dependencies, differentiates a tensor and
 runs the Iris example. Building from source requires access to the build
 backend. If you used a different output directory, pass it to the script.
 
-The [CI workflow](https://github.com/hyunussarioglu/milligrad/blob/main/.github/workflows/tests.yml)
+The [CI workflow](https://github.com/hyunussarioglu/stdgrad/blob/main/.github/workflows/tests.yml)
 also runs the suite on the minimum supported Python and compares results
 with CPU PyTorch on Python 3.12. It has read-only repository access and
 does not publish packages.
@@ -63,9 +65,9 @@ does not publish packages.
 2. For a first release, rehearse on [TestPyPI](https://test.pypi.org/) with
    `python -m twine upload --repository testpypi dist/*`. Use credentials for
    that index only. In a separate environment install the exact version with
-   `python -m pip install --no-deps --index-url https://test.pypi.org/simple/ "NAME==VERSION"`,
-   substituting the approved name and candidate version. Verify
-   `python -I -c "import milligrad as mg; print(mg.__version__)"`.
+   `python -m pip install --no-deps --index-url https://test.pypi.org/simple/ "stdgrad==VERSION"`,
+   replacing `VERSION` with the candidate version. Verify
+   `python -I -c "import stdgrad as sg; print(sg.__version__)"`.
 3. Confirm the production project name and version. Upload the same verified
    files with `python -m twine upload --repository pypi dist/*` using PyPI
    credentials. Keep credentials out of commands, repository files and logs.

@@ -5,7 +5,7 @@ import math
 
 import pytest
 
-from milligrad import Adam, AdamW, SGD, Tensor
+from stdgrad import Adam, AdamW, SGD, Tensor
 
 
 @pytest.mark.parametrize("kind", [SGD, Adam, AdamW])

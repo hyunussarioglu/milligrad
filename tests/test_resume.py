@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from milligrad import (
+from stdgrad import (
     Adam, CrossEntropyLoss, Dropout, Embedding, Linear, SGD, Sequential, Tensor,
     load_checkpoint, save_checkpoint,
 )

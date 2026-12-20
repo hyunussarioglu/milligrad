@@ -5,7 +5,7 @@ import random
 
 import pytest
 
-from milligrad import DataLoader, Dataset, Subset, Tensor, TensorDataset
+from stdgrad import DataLoader, Dataset, Subset, Tensor, TensorDataset
 
 
 @pytest.mark.parametrize("size,batch_size,drop_last,expected", [

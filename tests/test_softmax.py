@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from milligrad import Softmax, Tensor, no_grad
+from stdgrad import Softmax, Tensor, no_grad
 
 
 def test_softmax_stays_finite_for_large_logits():

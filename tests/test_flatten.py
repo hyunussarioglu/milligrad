@@ -2,7 +2,7 @@
 
 import pytest
 
-from milligrad import Flatten, Tensor
+from stdgrad import Flatten, Tensor
 
 
 def test_default_flatten_keeps_batch_and_offset():

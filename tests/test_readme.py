@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-import milligrad as mg
+import stdgrad as sg
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,7 +31,7 @@ def test_api_index_covers_public_exports():
     index = (DOCS / "api.md").read_text(encoding="utf-8")
     names = {name for row in index.splitlines() if row.startswith("|")
              for name in re.findall(r"`(\w+)`", row)}
-    assert names == set(mg.__all__)
+    assert names == set(sg.__all__)
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda p: p.name)
