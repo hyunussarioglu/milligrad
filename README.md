@@ -1,99 +1,75 @@
 # Milligrad
 
-A **tensor-based autograd engine** with full support for **n-dimensional arrays**, **batched operations**, and **advanced neural network features**. Milligrad extends [Micrograd](https://github.com/karpathy/micrograd) by Andrej Karpathy with tensor operations, broadcasting, slicing, and multiple optimizers, while maintaining an educational, readable codebase.
+Learn how automatic differentiation works by training a small neural network
+and following the gradient through the Python code. Milligrad runs on the CPU
+with **Python 3.10 or newer** and has **no required third-party dependencies**.
+It extends the ideas in [Micrograd](https://github.com/karpathy/micrograd)
+to multidimensional tensors, broadcasting and batched neural networks.
 
-## Features
-
-- **Scalar-free Tensors**: N-dimensional tensor support from the ground up (unlike Micrograd's scalar-only design)
-- **Broadcasting**: Automatic shape broadcasting following NumPy conventions
-- **Tensor Slicing**: Efficient slicing with proper gradient propagation
-- **Tensor operations** include batched matrix multiplication, reshaping, permutations, `abs`, and `sqrt`
-- **Reductions** support `sum`, `mean`, `min`, `max`, and `argmax`
-- **Contiguity Handling**: Safe reshape with automatic contiguous copies for non-contiguous tensors
-- **Gradient control** with `requires_grad`, `no_grad()`, and `Tensor.detach()`
-- **Graph visualization** with `to_dot()` for inspecting operations, shapes, and gradients
-- **Activation functions** include ReLU, Tanh, Sigmoid, and numerically stable Softmax
-- **Loss Functions**: MSE Loss and Cross-Entropy Loss with numerical stability
-- **Optimizers** include momentum SGD, Adam, and AdamW with decoupled weight decay
-- **Training stability** with gradient clipping, linear warmup, step decay, and cosine annealing
-- **Neural network modules** include Linear, Embedding, LayerNorm, Dropout, and Sequential
-- **Image classification** with Conv2d, BatchNorm2d, MaxPool2d, AvgPool2d, and Flatten
-- **Transformers** support multi-head self-attention, cross-attention, and causal masking
-- **Training and evaluation** with epoch summaries, validation, early stopping, and best checkpoints
-- **Classification metrics** include accuracy, precision, recall, F1, and confusion matrices
-- **Mini-batches** with lazy datasets, reproducible shuffling, and training and validation splits
-- **JSON checkpoints** for loading weights or resuming the optimizer, scheduler, and data loader
-- **Educational Design**: Clean, well-commented code optimized for learning
-
-## Architecture
-
-Milligrad is inspired by the design principles from:
-- [Micrograd](https://github.com/karpathy/micrograd) - Andrej Karpathy's minimal autograd engine
-- [PyTorch Internals](http://blog.ezyang.com/2019/05/pytorch-internals/) - Edward Z. Yang's deep dive into tensor implementation
-
-```
-milligrad/
-├── __init__.py        # Package initialization and exports
-├── _convolution.py    # Grouped image filters and gradients
-├── _pooling.py        # Spatial max and average pooling
-├── _spatial.py        # Shared window geometry
-├── _state.py          # Validation for snapshots and training settings
-├── checkpoint.py      # Save and restore training checkpoints
-├── clip.py            # In-place gradient clipping by norm or value
-├── data.py            # Datasets, subsets, splits and mini-batches
-├── engine.py          # Core Tensor class with autograd and utilities
-├── grad_mode.py       # Gradient recording contexts
-├── graph.py           # Graphviz DOT export
-├── losses.py          # Loss functions
-├── lr_scheduler.py    # Warmup, step decay and cosine annealing
-├── metrics.py         # Classification scores over one or many batches
-├── nn.py              # Neural network modules
-├── optim.py           # Optimizers (SGD, Adam, AdamW)
-└── training.py        # Train, evaluate, record history and resume a run
-examples/
-├── autograd_graph.py  # Visualize the gradient of a shared bias
-├── basic_usage.py     # Basic usage examples
-├── broadcasting_edge_cases.py # Broadcasting demonstrations
-├── char_lm.py         # Train a causal Transformer to predict characters
-├── digits.py          # Recognize handwritten digits with a small CNN
-├── iris.py            # Classify flowers using shuffled mini-batches
-├── next_token.py      # Learn the cycle of the four seasons
-└── notebook_tutorial.ipynb    # Interactive tutorial notebook
-benchmarks/
-└── tensor_ops.py      # Timings and peak memory for tensor operations and training
-tests/
-└── test_milligrad.py  # Comprehensive test suite
-demo.py                # PyTorch comparison script
-README.md              # Examples documentation
-```
+[API reference](docs/api.md) · [Interactive tutorial](examples/notebook_tutorial.ipynb) · [Examples](#examples) · [Changelog](CHANGELOG.md) · [Release guide](docs/releasing.md)
 
 ## Installation
+
+Install from a checkout in a fresh virtual environment. This also gives you
+the bundled examples, datasets and tutorial. The first release is still in
+preparation.
 
 ```bash
 git clone https://github.com/hyunussarioglu/milligrad.git
 cd milligrad
-pip install -e .
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+python -m examples.iris
 ```
+
+In Windows PowerShell, activate the environment with `.\.venv\Scripts\Activate.ps1`.
+The bundled [Iris example](examples/iris.py) trains for six epochs on 120 flowers.
+With its default seed it correctly classifies 27 of the 30 held-out flowers.
+The data is included in the checkout, so training works offline.
+
+### Try the notebook
+
+The [tutorial](examples/notebook_tutorial.ipynb) starts with the derivative
+of a rectangle's area. Train a classifier to distinguish portrait from
+landscape, inspect its mistake on a nearly square rectangle and restart
+training from a checkpoint. Run these commands in the same environment.
+
+```bash
+python -m pip install -e ".[notebook]"
+jupyter lab examples/notebook_tutorial.ipynb
+```
+
+### Explore the library
+
+| Goal | Worked example | API |
+| --- | --- | --- |
+| Differentiate a tensor | [Inspect a computation graph](#6-inspect-and-release-the-graph) | [Tensors and autograd](docs/tensors.md) |
+| Build a network | [Predict the next season](#building-a-neural-network) | [Layers and losses](docs/modules.md) |
+| Train on mini-batches | [Fit and evaluate a classifier](#train-and-evaluate-a-model) | [Data, training and metrics](docs/training.md) |
+| Control updates | [Clip gradients and schedule the learning rate](#training-stability-and-learning-rates) | [Optimization](docs/optimization.md) |
+| Process images | [Recognize digits](#convolutional-networks-and-computer-vision) | [Image layers](docs/modules.md#images) |
+| Model a sequence | [Train a character model](#train-a-tiny-character-model) | [Attention](docs/modules.md#attention-and-transformers) |
+| Resume a run | [Save weights and restore training](#save-weights-and-resume-training) | [Checkpoints](docs/training.md#checkpoints) |
 
 ## Quick Start
 
 ### Basic Tensor Operations
 
-```python
-from milligrad.engine import Tensor
+Here the two rows share a bias. The derivative of each squared term is twice
+its shifted input. The bias receives both contributions.
 
-# Create tensors (set requires_grad=True to track gradients)
-a = Tensor([[1.0, 2.0], [3.0, 4.0]])
-a.requires_grad = True
-b = Tensor([[5.0, 6.0], [7.0, 8.0]])
+```pycon
+>>> import milligrad as mg
+>>> x = mg.Tensor([[1], [2]], requires_grad=True)
+>>> bias = mg.Tensor(0.5, requires_grad=True)
+>>> loss = ((x + bias) ** 2).sum()
+>>> loss.backward()
+>>> x.grad.to_list()
+[[3.0], [5.0]]
+>>> bias.grad.item()
+8.0
 
-# Perform operations
-c = a + b
-loss = (c ** 2).sum()
-
-# Backpropagation
-loss.backward()
-print(a.grad)  # Gradient of loss w.r.t. a
 ```
 
 ### Reductions and element-wise math
@@ -598,11 +574,57 @@ assert x.shape == (1, 2)  # The final sample in the saved epoch
 
 ## How It Works
 
+<details>
+<summary>Source map</summary>
+
+```
+milligrad/
+├── __init__.py        # Package initialization and exports
+├── _convolution.py    # Grouped image filters and gradients
+├── _pooling.py        # Spatial max and average pooling
+├── _spatial.py        # Shared window geometry
+├── _state.py          # Validation for snapshots and training settings
+├── checkpoint.py      # Save and restore training checkpoints
+├── clip.py            # In-place gradient clipping by norm or value
+├── data.py            # Datasets, subsets, splits and mini-batches
+├── engine.py          # Core Tensor class with autograd and utilities
+├── grad_mode.py       # Gradient recording contexts
+├── graph.py           # Graphviz DOT export
+├── losses.py          # Loss functions
+├── lr_scheduler.py    # Warmup, step decay and cosine annealing
+├── metrics.py         # Classification scores over one or many batches
+├── nn.py              # Neural network modules
+├── optim.py           # Optimizers (SGD, Adam, AdamW)
+└── training.py        # Train, evaluate, record history and resume a run
+examples/
+├── autograd_graph.py  # Visualize the gradient of a shared bias
+├── basic_usage.py     # Basic usage examples
+├── broadcasting_edge_cases.py # Broadcasting demonstrations
+├── char_lm.py         # Train a causal Transformer to predict characters
+├── digits.py          # Recognize handwritten digits with a small CNN
+├── iris.py            # Classify flowers using shuffled mini-batches
+├── next_token.py      # Learn the cycle of the four seasons
+└── notebook_tutorial.ipynb    # Interactive tutorial notebook
+benchmarks/
+└── tensor_ops.py      # Timings and peak memory for tensor operations and training
+tests/
+└── test_*.py          # Unit, gradient, parity and integration tests
+demo.py                # PyTorch comparison script
+docs/                  # API reference and release guide
+pyproject.toml         # Build metadata and optional dependencies
+CHANGELOG.md           # Release notes
+README.md              # Installation and worked examples
+```
+
+</details>
+
 ### 1. Storage and Strides
 
-Tensors use a **contiguous storage** model with **stride-based indexing**, similar to PyTorch:
+Tensors store values in a flat array and locate elements using strides.
 
 ```python
+from milligrad import Tensor
+
 # 2x3 tensor with standard row-major layout
 t = Tensor([[1, 2, 3], [4, 5, 6]])
 # storage: [1, 2, 3, 4, 5, 6]
@@ -616,9 +638,11 @@ subset of its parent's storage, including elements in reverse order.
 
 ### 2. Broadcasting
 
-Automatic broadcasting follows NumPy conventions:
+Shapes broadcast along matching trailing dimensions or dimensions of size one.
 
 ```python
+from milligrad import Tensor
+
 a = Tensor([[1, 2, 3]])           # shape (1, 3)
 b = Tensor([[1], [2], [3]])       # shape (3, 1)
 c = a + b                          # broadcasts to shape (3, 3)
@@ -626,9 +650,11 @@ c = a + b                          # broadcasts to shape (3, 3)
 
 ### 3. Backpropagation
 
-Uses topological sorting for correct gradient computation. Only tensors with `requires_grad=True` will have their gradients computed:
+The backward pass visits operations in reverse topological order. Gradients flow to tensors with `requires_grad=True`.
 
 ```python
+from milligrad import Tensor
+
 a = Tensor([[1.0, 2.0]])
 a.requires_grad = True  # Opt in to gradient tracking
 b = Tensor([[3.0, 4.0]])
@@ -760,10 +786,10 @@ same benchmark, Python version, and machine. Timings vary with system load.
 
 ## Testing
 
-From the repository root, install pytest and run the suite.
+Run the core suite from the repository root. The `test` extra installs pytest.
 
 ```bash
-python -m pip install pytest
+python -m pip install -e ".[test]"
 python -m pytest tests/
 ```
 
@@ -777,8 +803,8 @@ check the chosen gradient rule directly.
 python -m pytest tests/test_gradcheck.py -q
 ```
 
-PyTorch is optional. Install it with `python -m pip install torch` to run
-the PyTorch comparison tests and the demo below. The [Transformer comparisons](tests/test_transformer_parity.py)
+The optional `dev` extra includes pytest and PyTorch. Install it with
+`python -m pip install -e ".[dev]"` for the comparison tests and demo. The [Transformer comparisons](tests/test_transformer_parity.py)
 use PyTorch 2.0 or later to check attention outputs, input gradients, and
 every parameter gradient in a causal encoder block. The [image layer
 comparisons](tests/test_vision_parity.py) cover grouped convolution, pooling,
@@ -791,39 +817,32 @@ with a restart using dropout, shuffled loaders, a scheduler and early stopping.
 
 ## Demo: Milligrad vs PyTorch
 
-Compare Milligrad's training dynamics with PyTorch on identical architectures:
+Run the same two-layer network in Milligrad and PyTorch after copying
+the initial weights and biases. The script reports both losses and their
+absolute difference at each step. Small differences are expected from
+floating-point arithmetic.
 
 ```bash
 python demo.py
 ```
 
-Output:
-```
---- Milligrad vs PyTorch Comparison ---
-Step  | Milligrad Loss    | PyTorch Loss      | Diff
----------------------------------------------------
-0     | 0.68931234        | 0.68931234        | 0.00000000
-1     | 0.67432123        | 0.67432145        | 0.00000022
-...
-```
-
 ## Examples
 
-The `examples/` directory contains runnable scripts and tutorials:
+Run these commands from the checkout root. Example scripts and data are
+included in the source archive. The wheel installs just the library.
 
-- **`basic_usage.py`** - Essential operations: tensors, neural networks, training loops
-- **`autograd_graph.py`** prints the DOT graph for a sum of squares with a broadcast bias.
-- **`broadcasting_edge_cases.py`** - Broadcasting behavior and error cases
-- **`char_lm.py`** trains a tiny Transformer and generates text one character at a time.
-- **`digits.py`** trains a CNN on 8×8 images and tests it on digits from unseen writers.
-- **`iris.py`** trains on shuffled mini-batches and reports validation loss and accuracy.
-- **`next_token.py`** learns to predict the next season from the current one.
-- **`notebook_tutorial.ipynb`** - Interactive Jupyter notebook tutorial
+| Command | What to try |
+| --- | --- |
+| `python -m examples.basic_usage` | Compare model predictions before and after training. |
+| `python -m examples.autograd_graph` | Print the DOT graph for a shared bias. |
+| `python -m examples.broadcasting_edge_cases` | Inspect broadcasting rules and shape errors. |
+| `python -m examples.char_lm` | Generate characters with a causal Transformer. |
+| `python -m examples.digits` | Classify 8×8 digits from unseen writers. |
+| `python -m examples.iris` | Track held-out accuracy on shuffled mini-batches. |
+| `python -m examples.next_token` | Predict the next season from the current one. |
 
-Run any example with:
-```bash
-python examples/basic_usage.py
-```
+See [Testing](#testing) for PyTorch comparisons and [the release guide](docs/releasing.md)
+for building and checking both distribution formats.
 
 ## References
 
