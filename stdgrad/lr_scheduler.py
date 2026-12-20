@@ -20,7 +20,7 @@ class LRScheduler:
     per epoch. Warmup finishes at the base rate before the main schedule starts.
     """
 
-    _fields = ("base_lr", "last_epoch", "warmup_steps", "start_factor")
+    _fields: tuple[str, ...] = ("base_lr", "last_epoch", "warmup_steps", "start_factor")
 
     def __init__(self, optimizer: Optimizer, warmup_steps: int = 0, start_factor: float = 0.1) -> None:
         if not isinstance(optimizer, Optimizer):
@@ -67,7 +67,7 @@ class LRScheduler:
         if not math.isclose(self.get_last_lr()[0], lr, rel_tol=1e-14):
             raise ValueError("Optimizer learning rate does not match the scheduler")
 
-    def state_dict(self) -> dict:
+    def state_dict(self) -> dict[str, str | float]:
         """Return the schedule settings and position without the optimizer."""
         self._validate()
         return {"type": type(self).__name__, **{k: getattr(self, k) for k in self._fields}}
@@ -93,7 +93,7 @@ class LRScheduler:
 
         return commit
 
-    def load_state_dict(self, state: dict) -> None:
+    def load_state_dict(self, state: dict[str, str | float]) -> None:
         """Restore the schedule and set the associated optimizer's learning rate."""
         apply = self._prepare_state(state)
         apply()

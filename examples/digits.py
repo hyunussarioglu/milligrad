@@ -2,12 +2,11 @@
 
 import csv
 from pathlib import Path
-import random
 
 import stdgrad as sg
 
 
-def load_digits(split):
+def load_digits(split: str) -> sg.TensorDataset:
     """Read a UCI split as single-channel images. See data/digits.md for attribution."""
     images, labels = [], []
     path = Path(__file__).parent / "data" / f"digits_{split}.csv"
@@ -18,7 +17,7 @@ def load_digits(split):
     return sg.TensorDataset(sg.Tensor(images, (len(images), 1, 8, 8)), sg.Tensor(labels))
 
 
-def make_model():
+def make_model() -> sg.Sequential:
     return sg.Sequential(
         # Padding keeps each of the six feature maps at 8x8.
         sg.Conv2d(1, 6, kernel_size=3, padding=1, bias=False),
@@ -30,8 +29,8 @@ def make_model():
     )
 
 
-def main():
-    random.seed(42)
+def main() -> None:
+    sg.manual_seed(42)
     train = load_digits("train")
     batches = sg.DataLoader(train, batch_size=16, shuffle=True, seed=42)
     model = make_model()

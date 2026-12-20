@@ -27,7 +27,7 @@ def _pool2d(x: Tensor, kernel: tuple, stride: tuple, padding: tuple, *,
     values = []
 
     if maximum:
-        winners = [] if x.requires_grad and is_grad_enabled() else None
+        winners: list[int | None] | None = [] if x.requires_grad and is_grad_enabled() else None
         for plane in planes:
             base = plane * h * w
             for window in windows:
@@ -42,7 +42,7 @@ def _pool2d(x: Tensor, kernel: tuple, stride: tuple, padding: tuple, *,
                     winners.append(winner)
 
         def backward(out):
-            if not x.requires_grad: return
+            if not x.requires_grad or winners is None: return
             grad = [0.0] * x.size
             for pixel, g in zip(winners, out.grad._values()):
                 if pixel is not None:  # A dilated window may contain only padding.

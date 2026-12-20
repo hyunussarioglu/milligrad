@@ -10,9 +10,10 @@ its inputs so you can differentiate it later.
 
 `sg.Tensor(data, shape=None, strides=None, offset=0, requires_grad=False)`
 
-Pass a number for a scalar, a list or tuple for a vector, or nested lists
-or tuples with matching lengths at each level for higher ranks. StdGrad
-converts numbers to floats. Passing another tensor makes an independent
+Pass a number for a scalar, a numeric sequence such as a list, tuple or
+`range` for a vector, or nested sequences with matching lengths at each
+level for higher ranks. StdGrad converts numbers to floats. Passing
+another tensor makes an independent
 copy without its gradient or computation history.
 
 An explicit shape uses nonnegative integers. For dense input, the product
@@ -38,6 +39,23 @@ a scalar, `(1,)` a one-element vector and `(0,)` an empty vector.
 | `x.requires_grad`, `x.grad` | Whether to track derivatives and the gradient tensor, initially `None`. |
 | `x.item()` | Extract a Python number from any tensor of size one. |
 | `x.to_list()` | Read values in logical order as nested lists, or a number for a scalar. |
+
+### Inspecting values
+
+Printing a tensor shows its logical values, shape and gradient tracking
+flag. A recorded operation also has an `op` label. For more than ten
+elements, the preview shows the first and last three values in logical
+order, even after transposing or reversing a view. Empty tensors display
+`[]`, and deeply nested shapes are abbreviated. Use `to_list()` or `shape`
+to get the full data or shape.
+
+```pycon
+>>> x.transpose(0, 1)
+Tensor([[1.0, 4.0], [2.0, 5.0], [3.0, 6.0]], shape=(3, 2), requires_grad=False)
+>>> sg.Tensor(list(range(12)), requires_grad=True)[::-1]
+Tensor([11.0, 10.0, 9.0, ..., 2.0, 1.0, 0.0], shape=(12,), requires_grad=True, op='Slice')
+
+```
 
 ### Creation and batching
 
@@ -119,9 +137,13 @@ operands need at least one axis.
 ### Reductions
 
 `axis=None` reduces all axes. Pass an integer for one axis, or a tuple
-of distinct axes for several. Negative indices count from the end.
+or list of distinct axes for several. Negative indices count from the end.
 `keepdim=True` retains each reduced axis with length one, which lets the
 result broadcast back to the input shape.
+
+These reductions and `softmax` also accept the keyword `dim` in place of
+`axis`. For example, `x.sum(dim=1)` and `x.sum(axis=1)` produce the same
+result. Pass only one of the two keywords for a given axis.
 
 | Call | Behavior |
 | --- | --- |
@@ -135,7 +157,7 @@ a group propagates to its minimum and maximum. `argmax` selects the first NaN.
 
 ```pycon
 >>> scores = sg.Tensor([[2, 2, 1], [1, 3, 4]], requires_grad=True)
->>> scores.argmax(axis=-1).to_list()
+>>> scores.argmax(dim=-1).to_list()
 [0.0, 2.0]
 >>> scores.max(axis=1, keepdim=True).shape
 (2, 1)
@@ -144,6 +166,15 @@ a group propagates to its minimum and maximum. `argmax` selects the first NaN.
 [[0.5, 0.5, 0.0], [0.0, 0.0, 1.0]]
 
 ```
+
+### Resolving shape errors
+
+| If the error mentions | What to check |
+| --- | --- |
+| Broadcasting | Start from the rightmost axis (`-1`). For a batch of shape `(2, 3)`, a per-row offset should have shape `(2, 1)`. A vector of shape `(2,)` aligns with the three columns. |
+| Matrix multiplication | Check the inner lengths first. For `(2, 3) @ (4, 3)`, transpose the right matrix if its rows represent output features. Batch axes must also broadcast. |
+| Reshape | Multiply the dimensions. A `(2, 3)` input has six elements and can become `(3, 2)` or `(6,)`. |
+| `item()` or `backward()` | Select one element or reduce the output with `sum()` or `mean()` first. Use `to_list()` to read all values. |
 
 ## Backward and detach
 

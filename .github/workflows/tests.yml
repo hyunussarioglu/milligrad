@@ -38,13 +38,22 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
-      - name: Install release and notebook tools
-        run: python -m pip install ".[release,notebook]"
+      - name: Install release, notebook and typing tools
+        run: python -m pip install ".[release,notebook,typing]"
+      - name: Type check the library and examples for Python 3.10
+        run: python -m mypy --python-version 3.10 --check-untyped-defs stdgrad examples
       - name: Build the source archive and wheel, then check metadata
         run: |
           python -m build
           python -m twine check --strict dist/*
       - name: Test both distributions outside the checkout
         run: python scripts/check_dist.py
+      - name: Type check and run a client of the installed wheel
+        run: |
+          python -m pip install --force-reinstall --no-deps dist/*.whl
+          cp examples/typed_training.py "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP"
+          python -m mypy --strict --python-version 3.10 typed_training.py
+          python -I typed_training.py
       - name: Execute the tutorial in a fresh kernel
         run: jupyter nbconvert --to notebook --execute examples/notebook_tutorial.ipynb --output-dir "$RUNNER_TEMP"

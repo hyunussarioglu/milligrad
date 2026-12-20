@@ -4,6 +4,8 @@ import doctest
 from pathlib import Path
 import random
 import re
+import subprocess
+import sys
 
 import pytest
 
@@ -25,6 +27,15 @@ def test_documented_examples(page, tmp_path, monkeypatch):
         assert result.attempted > 0
     finally:
         random.setstate(state)
+
+
+@pytest.mark.parametrize("page", [ROOT / "README.md", DOCS / "index.md"], ids=lambda p: p.name)
+def test_five_minute_example_runs_as_printed(page):
+    text = page.read_text(encoding="utf-8")
+    code = text.split("```python\n", 1)[1].split("```", 1)[0]
+    result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, check=True,
+                            capture_output=True, text=True)
+    assert result.stdout.strip() == "7.0"
 
 
 def test_api_index_covers_public_exports():

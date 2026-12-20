@@ -1,14 +1,19 @@
 # StdGrad API
 
-[Installation](../README.md#installation) · [Tutorial notebook](../examples/notebook_tutorial.ipynb) · [Changelog](../CHANGELOG.md)
+[Getting started](index.md) · [Tutorial notebook](https://github.com/hyunussarioglu/stdgrad/blob/main/examples/notebook_tutorial.ipynb) · [Changelog](https://github.com/hyunussarioglu/stdgrad/blob/main/CHANGELOG.md)
 
 Use `import stdgrad as sg`. All the names below are available directly on
 `sg`. Follow the topic links for signatures, shapes, return values and examples.
+
+This reference tracks the main branch. To use features added since
+[0.1.0](https://pypi.org/project/stdgrad/0.1.0/), follow the
+[source installation instructions](https://github.com/hyunussarioglu/stdgrad#install-from-source).
 
 | Topic | Public names |
 | --- | --- |
 | [Tensor operations](tensors.md#tensor) | `Tensor` |
 | [Gradient recording](tensors.md#no_grad) | `no_grad`, `is_grad_enabled` |
+| [Reproducible experiments](reproducibility.md) | `manual_seed`, `seeded` |
 | [Graph inspection](tensors.md#to_dot) | `to_dot` |
 | [Model composition and state](modules.md#module-and-sequential) | `Module`, `Sequential` |
 | [Dense layers and activations](modules.md#linear-and-activations) | `Linear`, `ReLU`, `Tanh`, `Sigmoid`, `Softmax` |
@@ -32,9 +37,8 @@ Predict the sum of two input features. A batch of three rows has shape
 shape must be `(3, 1)` for mean squared error.
 
 ```pycon
->>> import random
 >>> import stdgrad as sg
->>> random.seed(42)
+>>> sg.manual_seed(42)
 >>> x = sg.Tensor([[1, 0], [0, 1], [1, 1]])
 >>> y = sg.Tensor([[1], [1], [2]])
 >>> model = sg.Linear(2, 1)

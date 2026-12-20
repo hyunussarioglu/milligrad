@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import random
 import tempfile
+from typing import Any
 
 from stdgrad._state import finite_number, require_keys
 from stdgrad.data import DataLoader
@@ -54,8 +55,8 @@ def _decode_rng(state) -> tuple:
     return decoded
 
 
-def save_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer | None = None,
-                    *, step: int = 0, loader: DataLoader | None = None,
+def save_checkpoint(path: str | os.PathLike[str], model: Module, optimizer: Optimizer | None = None,
+                    *, step: int = 0, loader: DataLoader[Any, Any] | None = None,
                     scheduler: LRScheduler | None = None) -> None:
     """Save parameters and the completed step count, optionally including training state.
 
@@ -114,8 +115,8 @@ def _unique_keys(pairs):
     return result
 
 
-def load_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer | None = None,
-                    *, restore_rng: bool | None = None, loader: DataLoader | None = None,
+def load_checkpoint(path: str | os.PathLike[str], model: Module, optimizer: Optimizer | None = None,
+                    *, restore_rng: bool | None = None, loader: DataLoader[Any, Any] | None = None,
                     scheduler: LRScheduler | None = None) -> int:
     """Load into an existing model and return the saved step count.
 
@@ -138,7 +139,7 @@ def load_checkpoint(path: str | os.PathLike, model: Module, optimizer: Optimizer
 def _read_checkpoint(path):
     with open(path, encoding="utf-8") as file:
         checkpoint = json.load(file, object_pairs_hook=_unique_keys)
-    keys = ("version", "step", "model", "training")
+    keys: tuple[str, ...] = ("version", "step", "model", "training")
     version = checkpoint.get("version") if isinstance(checkpoint, dict) else None
     if version == _FIT_VERSION:
         keys += ("fit", "loader")

@@ -3,9 +3,35 @@
 This file tracks user-visible changes. See the [release guide](docs/releasing.md)
 for versioning and the steps to build and verify a distribution.
 
+## 0.2.0 (unreleased)
+
+### Added
+
+- Public type annotations and a `py.typed` marker in the installed library.
+- [Model summaries](docs/modules.md#inspect-a-model) with layer settings,
+  parameter shapes, trainable and frozen counts, and persistent buffers.
+- [`fit(..., on_epoch_end=...)`](docs/training.md#fit-and-history) to report
+  completed epochs, including after resuming training.
+- [`manual_seed` and `seeded`](docs/reproducibility.md) for reproducible
+  initialization and dropout.
+- A [getting started guide](docs/index.md), an interactive gradient example
+  on the documentation site and a [typed training example](examples/typed_training.py).
+
+### Changed
+
+- Tensor previews now limit the number of values shown. Printing a model
+  displays its layer hierarchy. Shape, gradient, data and training errors
+  give more context about the inputs and how to fix them.
+- Tensor reductions, tensor softmax and `Softmax` accept both `axis=` and
+  `dim=`. Existing positional arguments and defaults still work.
+- Tensor inputs accept numeric sequences such as `range` alongside lists and tuples.
+
+Existing 0.1.0 checkpoints need no conversion. The package still uses only
+the Python standard library at runtime.
+
 ## 0.1.0 (2026-12-20)
 
-This date marks preparation of the 0.1.0 candidate for the TestPyPI rehearsal.
+[PyPI](https://pypi.org/project/stdgrad/0.1.0/) · [GitHub Release](https://github.com/hyunussarioglu/stdgrad/releases/tag/v0.1.0)
 
 StdGrad's first release brings tensor operations, reverse-mode automatic
 differentiation and neural network training together in pure Python.

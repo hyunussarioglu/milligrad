@@ -1,10 +1,9 @@
 # Preparing a release
 
-Use `stdgrad` for the repository, Python import and distribution. Before
-the first upload, verify the project links and check the name and ownership
-on [PyPI](https://pypi.org/project/stdgrad/) and
-[TestPyPI](https://test.pypi.org/project/stdgrad/). An absent listing
-does not reserve a name.
+The repository, Python import and distribution all use `stdgrad`.
+Check existing versions on [PyPI](https://pypi.org/project/stdgrad/)
+and [TestPyPI](https://test.pypi.org/project/stdgrad/) before preparing
+a new release.
 
 ## Version and release notes
 
@@ -20,8 +19,9 @@ Checkpoint format numbers evolve separately from package versions.
 
 1. Review the unreleased notes, Python minimum, [PyPI description](pypi.md),
    public API and dataset attribution. Once approved, update the installation
-   section in the README and replace `unreleased` with the release date in
-   the changelog heading, using `## 0.1.0 (YYYY-MM-DD)` for the first release.
+   sections in the README and [getting started guide](index.md). Replace
+   `unreleased` with the release date in the changelog heading, for example
+   `## 0.2.0 (YYYY-MM-DD)`.
    Both public upload targets require a dated entry. Local builds do not.
 2. Merge the reviewed changes and check that CI passed for the selected
    commit. Use a clean checkout of that commit with an empty `dist/` directory.
@@ -30,7 +30,7 @@ Checkpoint format numbers evolve separately from package versions.
 
 ## Build and verify
 
-For 0.1.0, run the following in a fresh Python 3.12 virtual environment
+For 0.2.0, run the following in a fresh Python 3.12 virtual environment
 from the checkout root. Substitute the new version for subsequent releases.
 
 ```bash
@@ -40,7 +40,7 @@ python -m pytest tests/ -q -rs
 jupyter nbconvert --to notebook --execute examples/notebook_tutorial.ipynb --output-dir build/tutorial
 python -m build
 python -m twine check --strict dist/*
-python scripts/check_dist.py --version 0.1.0
+python scripts/check_dist.py --version 0.2.0
 (cd dist && sha256sum * > ../SHA256SUMS)
 ```
 
@@ -65,8 +65,14 @@ does not publish packages.
 Keep `SHA256SUMS` outside `dist/` so that the directory contains exactly
 one wheel and one source archive. Before using a copy, run
 `(cd dist && sha256sum -c ../SHA256SUMS)` and compare the results with
-the original build. See the [wheel instructions](../README.md#try-the-010-wheel)
-for a quick installation check. A local build needs no publishing account.
+the original build. Install the wheel into a fresh virtual environment
+and check the version in isolated mode so the checkout cannot mask a
+broken install.
+
+```bash
+python -m pip install --no-deps ./dist/stdgrad-0.2.0-py3-none-any.whl
+python -I -c "import stdgrad as sg; print(sg.__version__)"
+```
 
 ## Publish after approval
 
@@ -122,5 +128,5 @@ API token is needed.
 
 To repeat the comparison locally, put the two rehearsal files in an empty
 `dist/` directory at the selected commit. Run
-`python scripts/check_dist.py --version 0.1.0 --index testpypi` or use
+`python scripts/check_dist.py --version 0.2.0 --index testpypi` or use
 `--index pypi` for production. Both commands only read from the index.

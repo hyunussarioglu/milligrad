@@ -1,0 +1,61 @@
+site_name: StdGrad
+site_description: Learn tensor operations, automatic differentiation and neural networks in pure Python.
+site_url: https://hyunussarioglu.github.io/stdgrad/
+repo_url: https://github.com/hyunussarioglu/stdgrad
+repo_name: hyunussarioglu/stdgrad
+site_dir: build/site
+exclude_docs: |
+  pypi.md
+  releasing.md
+validation:
+  links:
+    anchors: warn
+    unrecognized_links: warn
+
+nav:
+  - Getting started: index.md
+  - API reference:
+      - All public names: api.md
+      - Tensors and autograd: tensors.md
+      - Layers and losses: modules.md
+      - Training and evaluation: training.md
+      - Optimization: optimization.md
+      - Reproducibility: reproducibility.md
+
+theme:
+  name: material
+  font: false
+  icon:
+    logo: material/graph-outline
+  features:
+    - navigation.sections
+    - navigation.footer
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+markdown_extensions:
+  - tables
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - toc:
+      permalink: true
+
+extra_css:
+  - assets/stdgrad.css
+extra_javascript:
+  - assets/step.js

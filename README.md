@@ -6,13 +6,45 @@ with **Python 3.10 or newer** and has **no required third-party dependencies**.
 It extends the ideas in [Micrograd](https://github.com/karpathy/micrograd)
 to multidimensional tensors, broadcasting and batched neural networks.
 
-[API reference](docs/api.md) · [Interactive tutorial](examples/notebook_tutorial.ipynb) · [Examples](#examples) · [Changelog](CHANGELOG.md) · [Release guide](docs/releasing.md)
+[Documentation](https://hyunussarioglu.github.io/stdgrad/) · [API reference](docs/api.md) · [Interactive tutorial](examples/notebook_tutorial.ipynb) · [Examples](#examples) · [Changelog](CHANGELOG.md) · [Release guide](docs/releasing.md)
 
 ## Installation
 
-To run the examples, install from a source checkout in a fresh virtual
-environment. The checkout includes the datasets and tutorial. To test
-the packaged library, see [Try the 0.1.0 wheel](#try-the-010-wheel).
+Install the [latest release on PyPI](https://pypi.org/project/stdgrad/) in a virtual environment.
+
+```bash
+python -m pip install stdgrad
+```
+
+### Train your first model in five minutes
+
+A linear layer learns a weight and a bias. Give it five examples of
+`y = 2x + 1`, then ask it to predict a value it never saw during training.
+Each row of `x` contains one feature. The targets have the same shape,
+`(5, 1)`. Copy this into a Python file and run it with the installed package.
+
+```python
+import stdgrad as sg
+
+x = sg.Tensor([[-2], [-1], [0], [1], [2]])
+y = 2 * x + 1
+batches = sg.DataLoader(sg.TensorDataset(x, y), batch_size=5)
+model = sg.Linear(1, 1)
+optimizer = sg.SGD(model.parameters(), lr=0.2)
+history = sg.fit(model, batches, optimizer, sg.MSELoss(), epochs=20)
+with sg.no_grad():
+    prediction = model(sg.Tensor([[3]])).item()
+print(round(prediction, 2))
+```
+
+The model prints `7.0` for `x = 3`. Add `verbose=True` to `fit` to watch the
+loss fall. To see how one update works, [follow a gradient](docs/index.md#follow-a-gradient)
+or [step through the optimizer](docs/api.md#follow-one-update).
+
+### Install from source
+
+The example above runs on 0.1.0. For the **unreleased 0.2.0** features,
+the notebook and the bundled datasets, use a source checkout.
 
 ```bash
 git clone https://github.com/hyunussarioglu/stdgrad.git
@@ -28,33 +60,19 @@ The bundled [Iris example](examples/iris.py) trains for six epochs on 120 flower
 With its default seed it correctly classifies 27 of the 30 held-out flowers.
 The data is included in the checkout, so training works offline.
 
-### Try the 0.1.0 wheel
+### Inspect a training run
 
-The wheel contains just the library. In a fresh virtual environment,
-choose one of the following installation methods.
+Run `python -m examples.typed_training` to see the layer's two parameters
+and the loss at selected epochs. The [example](examples/typed_training.py)
+uses three new features in 0.2.0.
 
-For a [local build](docs/releasing.md#build-and-verify), run this from
-the directory containing `dist/`.
-
-```bash
-python -m pip install --no-deps ./dist/stdgrad-0.1.0-py3-none-any.whl
-```
-
-After the [TestPyPI rehearsal](docs/releasing.md#rehearse-and-promote)
-passes verification, install the same version from the testing index with
-
-```bash
-python -m pip --isolated install --no-cache-dir --no-deps --only-binary=:all: --index-url https://test.pypi.org/simple/ "stdgrad==0.1.0"
-```
-
-Check the installed version from either source.
-
-```bash
-python -I -c "import stdgrad as sg; print(sg.__version__)"
-```
-
-The command should print `0.1.0`. Isolated mode keeps the checkout
-off Python's import path so the command exercises the installed package.
+- Set [`sg.manual_seed(7)`](docs/reproducibility.md) before creating the
+  model to repeat its initialization. Use `with sg.seeded(7):` to restore
+  the previous random state on exit.
+- Print [`model.summary()`](docs/modules.md#inspect-a-model) to check layer
+  settings, tensor shapes and trainable parameter counts.
+- Pass [`on_epoch_end=report`](docs/training.md#fit-and-history) to `fit` to
+  receive a copy of each new epoch's metrics.
 
 ### Try the notebook
 
@@ -102,6 +120,9 @@ its shifted input. The bias receives both contributions.
 ```
 
 ### Reductions and element-wise math
+
+Tensor reductions and softmax accept `axis=`. Starting in 0.2.0, you can
+also use `dim=`, for example `scores.argmax(dim=-1)`.
 
 Pick the class with the highest score in each row with `argmax(axis=-1)`.
 Ties go to the first index. Omitting `axis` gives the first maximum's flat
@@ -624,6 +645,7 @@ stdgrad/
 ├── metrics.py         # Classification scores over one or many batches
 ├── nn.py              # Neural network modules
 ├── optim.py           # Optimizers (SGD, Adam, AdamW)
+├── randomness.py      # Global and temporary random seeds
 └── training.py        # Train, evaluate, record history and resume a run
 examples/
 ├── autograd_graph.py  # Visualize the gradient of a shared bias
@@ -633,7 +655,8 @@ examples/
 ├── digits.py          # Recognize handwritten digits with a small CNN
 ├── iris.py            # Classify flowers using shuffled mini-batches
 ├── next_token.py      # Learn the cycle of the four seasons
-└── notebook_tutorial.ipynb    # Interactive tutorial notebook
+├── notebook_tutorial.ipynb    # Interactive tutorial notebook
+└── typed_training.py  # Model summary and progress callback
 benchmarks/
 └── tensor_ops.py      # Timings and peak memory for tensor operations and training
 tests/
@@ -844,6 +867,23 @@ clipped gradients, and learning rates through warmup and decay.
 The [resume tests](tests/test_fit_resume.py) compare an uninterrupted run
 with a restart using dropout, shuffled loaders, a scheduler and early stopping.
 
+### Type checking and documentation
+
+The package includes a `py.typed` marker so editors and type checkers can
+use the public annotations directly. To check the library and work on
+the [documentation](docs/index.md) locally, run these commands in the checkout.
+
+```bash
+python -m pip install -e ".[typing,docs]"
+python -m mypy --python-version 3.10 --check-untyped-defs stdgrad examples
+python -m mkdocs build --strict
+python -m mkdocs serve
+```
+
+Open the address printed by MkDocs. Pull requests build the site and
+check internal links. The [Documentation workflow](https://github.com/hyunussarioglu/stdgrad/blob/main/.github/workflows/docs.yml)
+deploys to GitHub Pages from `main`.
+
 ## Compare StdGrad with PyTorch
 
 Run the same two-layer network in StdGrad and PyTorch after copying
@@ -862,6 +902,7 @@ included in the source archive. The wheel installs just the library.
 
 | Command | What to try |
 | --- | --- |
+| `python -m examples.typed_training` | Inspect a linear model and report selected epochs. |
 | `python -m examples.basic_usage` | Compare model predictions before and after training. |
 | `python -m examples.autograd_graph` | Print the DOT graph for a shared bias. |
 | `python -m examples.broadcasting_edge_cases` | Inspect broadcasting rules and shape errors. |

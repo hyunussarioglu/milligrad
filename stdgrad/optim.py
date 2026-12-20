@@ -24,23 +24,22 @@ def _check_state(state, kind: str, fields: set[str]) -> None:
 
 def _parameters_with_grad(params: Iterable[Tensor]) -> list[Tensor]:
     """Check all gradient shapes before writing any weights, counters or buffers."""
-    active = []
-    for p in params:
+    active: list[Tensor] = []
+    for index, p in enumerate(params):
         if not isinstance(p, Tensor):
             raise TypeError("Expected a Tensor or an iterable of Tensors")
         if p.grad is None:
             continue
         if not isinstance(p.grad, Tensor):
-            raise TypeError("Expected a Tensor gradient")
+            raise TypeError(f"Expected a Tensor gradient for parameter {index}, got {type(p.grad).__name__}")
         if p.grad.shape != p.shape:
-            raise ValueError(f"Expected gradient shape {p.shape}, got {p.grad.shape}")
+            raise ValueError(f"Expected gradient shape {p.shape} for parameter {index}, got {p.grad.shape}")
         active.append(p)
     return active
 
 
-def _step_indices(p: Tensor) -> Iterable[tuple[int, int, int]]:
+def _step_indices(p: Tensor, grad: Tensor) -> Iterable[tuple[int, int, int]]:
     """Map each dense optimizer slot to the parameter and gradient storage indices."""
-    grad = p.grad
     if p.is_contiguous() and grad.is_contiguous():
         n = p.size
         yield from zip(range(n), range(p.offset, p.offset + n), range(grad.offset, grad.offset + n))
@@ -68,11 +67,15 @@ class Optimizer:
         for p in self.params: 
             p.grad = None
 
-    def state_dict(self) -> dict:
+    def step(self) -> None:
+        """Update parameters with gradients using the optimizer's rule."""
+        raise NotImplementedError
+
+    def state_dict(self) -> dict[str, object]:
         """Return an independent snapshot in parameter order, without model weights."""
         raise NotImplementedError
 
-    def load_state_dict(self, state: dict) -> None:
+    def load_state_dict(self, state: dict[str, object]) -> None:
         """Restore a snapshot for parameters in the same order as at save time."""
         apply = self._prepare_state(state)
         apply()
@@ -127,7 +130,7 @@ class SGD(Optimizer):
         self.momentum = momentum
         self.velocities = {id(p): Tensor.zeros(p.shape) for p in self.params}
 
-    def state_dict(self) -> dict:
+    def state_dict(self) -> dict[str, object]:
         return {
             "type": "SGD",
             "lr": nonnegative(self.lr, "lr"),
@@ -150,10 +153,12 @@ class SGD(Optimizer):
         """Perform one optimization step."""
         for p in _parameters_with_grad(self.params):
             v = self.velocities[id(p)]
+            grad = p.grad
+            assert grad is not None
             
             # Update velocity: v = momentum * v + grad
-            for i, p_idx, grad_idx in _step_indices(p):
-                v.storage[i] = self.momentum * v.storage[i] + p.grad.storage[grad_idx]
+            for i, p_idx, grad_idx in _step_indices(p, grad):
+                v.storage[i] = self.momentum * v.storage[i] + grad.storage[grad_idx]
                 # Update parameter: p = p - lr * v
                 p.storage[p_idx] -= self.lr * v.storage[i]
 
@@ -197,18 +202,18 @@ class Adam(Optimizer):
         self.v = {id(p): Tensor.zeros(p.shape) for p in self.params}
 
     @staticmethod
-    def _settings(betas, eps, t):
+    def _settings(betas, eps, t) -> tuple[tuple[float, float], float, int]:
         if not isinstance(betas, (tuple, list)) or len(betas) != 2:
             raise ValueError("betas must contain two numbers")
-        betas = tuple(finite_number(b, "betas") for b in betas)
-        if not all(0 <= b < 1 for b in betas):
+        b1, b2 = (finite_number(b, "betas") for b in betas)
+        if not (0 <= b1 < 1 and 0 <= b2 < 1):
             raise ValueError("betas must be in [0, 1)")
         eps = finite_number(eps, "eps")
         if eps <= 0:
             raise ValueError("eps must be positive")
         if type(t) is not int or finite_number(t, "t") < 0:
             raise ValueError("Adam step t must be a nonnegative integer")
-        return betas, eps, t
+        return (b1, b2), eps, t
 
     @staticmethod
     def _check_variance(records: list[dict]) -> None:
@@ -238,7 +243,7 @@ class Adam(Optimizer):
             "v": v,
         }
 
-    def state_dict(self) -> dict:
+    def state_dict(self) -> dict[str, object]:
         state = self._adam_state()
         # Preserve the original Adam format when every parameter updated each time.
         if all(n == self.t for n in state["steps"]):
@@ -284,9 +289,11 @@ class Adam(Optimizer):
             step = self.steps[key]
             correction1, correction2 = 1 - b1 ** step, 1 - b2 ** step
             m, v = self.m[key], self.v[key]
+            grad = p.grad
+            assert grad is not None
 
-            for i, p_idx, grad_idx in _step_indices(p):
-                g = p.grad.storage[grad_idx]
+            for i, p_idx, grad_idx in _step_indices(p, grad):
+                g = grad.storage[grad_idx]
                 m.storage[i] = b1 * m.storage[i] + (1 - b1) * g
                 # The weighted square can fit even when g * g overflows.
                 square = g * g
@@ -314,7 +321,7 @@ class AdamW(Adam):
     def step(self) -> None:
         self._step(self.weight_decay)
 
-    def state_dict(self) -> dict:
+    def state_dict(self) -> dict[str, object]:
         decay = nonnegative(self.weight_decay, "weight_decay")
         return {"type": "AdamW", **self._adam_state(), "weight_decay": decay}
 

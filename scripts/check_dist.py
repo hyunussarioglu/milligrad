@@ -58,6 +58,7 @@ def check_index(index, version, artifacts):
 def check_contents(wheel, source):
     """Check the installed library stays small and the source examples stay runnable."""
     modules = {p.relative_to(ROOT).as_posix() for p in (ROOT / PACKAGE).glob("*.py")}
+    modules.add(f"{PACKAGE}/py.typed")
     with zipfile.ZipFile(wheel) as archive:
         files = {name for name in archive.namelist() if ".dist-info/" not in name}
         if files != modules:
@@ -68,8 +69,9 @@ def check_contents(wheel, source):
         if not any(name.endswith(".dist-info/licenses/LICENSE") for name in archive.namelist()):
             raise ValueError("Missing wheel license")
     required = modules | {"pyproject.toml", "MANIFEST.in", "LICENSE", "README.md", "CHANGELOG.md", "demo.py",
-                          "scripts/check_dist.py", "benchmarks/tensor_ops.py"}
-    for pattern in ("docs/*.md", "tests/*.py", "examples/*.py", "examples/*.ipynb",
+                          "scripts/check_dist.py", "benchmarks/tensor_ops.py", "mkdocs.yml"}
+    for pattern in ("docs/*.md", "docs/assets/*.js", "docs/assets/*.css",
+                    "tests/*.py", "examples/*.py", "examples/*.ipynb",
                     "examples/*.svg", "examples/data/*.csv", "examples/data/*.md"):
         required.update(p.relative_to(ROOT).as_posix() for p in ROOT.glob(pattern))
     with tarfile.open(source) as archive:
@@ -92,6 +94,7 @@ import stdgrad as sg
 dist = distribution(sg.__name__)
 assert dist.version == sg.__version__ == sys.argv[1]
 assert Path(sg.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
+assert Path(sg.__file__).with_name("py.typed").is_file()
 assert all(hasattr(sg, name) for name in sg.__all__)
 x = sg.Tensor([2, 3], requires_grad=True)
 (x ** 2).sum().backward()

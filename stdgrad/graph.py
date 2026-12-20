@@ -2,6 +2,7 @@
 
 import json
 from itertools import product
+from typing import Mapping
 
 from stdgrad.engine import Tensor
 
@@ -17,7 +18,7 @@ def _values(t: Tensor) -> str:
     return "[" + ", ".join(f"{v:.5g}" for v in values) + "]"
 
 
-def to_dot(output: Tensor, *, names: dict[Tensor, str] | None = None) -> str:
+def to_dot(output: Tensor, *, names: Mapping[Tensor, str] | None = None) -> str:
     """Return DOT with one node per tensor and one edge per input.
 
     Optionally map tensors to display names. Values and available gradients

@@ -10,15 +10,40 @@ References:
 import math
 import random
 import sys
+from collections.abc import Sequence
 from itertools import product, repeat
 from functools import reduce
 import operator
-from typing import Any, Tuple, Optional, Callable, Iterable, List, Union
+from typing import Any, Callable, Iterable, List, Optional, Tuple, TypeAlias, Union
 
 from stdgrad.grad_mode import is_grad_enabled, no_grad
 
 
 # --- 1. Core Utilities ---
+
+
+_Axes: TypeAlias = int | tuple[int, ...] | list[int] | None
+
+
+class _DefaultAxis(int):
+    """Distinguish the softmax default from an explicitly supplied -1."""
+
+
+_DEFAULT_AXIS = _DefaultAxis(-1)
+
+
+def _softmax_axis(axis: int, dim: int | None) -> int:
+    if axis is _DEFAULT_AXIS:
+        return -1 if dim is None else dim
+    if dim is not None:
+        raise TypeError("Specify either axis or dim, not both")
+    return axis
+
+
+def _axes_arg(axis: _Axes, dim: _Axes) -> _Axes:
+    if axis is not None and dim is not None:
+        raise TypeError("Specify either axis or dim, not both")
+    return axis if dim is None else dim
 
 
 def get_strides(shape: Tuple[int, ...]) -> Tuple[int, ...]:
@@ -51,15 +76,20 @@ def broadcast_shapes(s1: Tuple[int, ...], s2: Tuple[int, ...]) -> Tuple[int, ...
     References: https://numpy.org/doc/stable/user/basics.broadcasting.html
     """
     if s1 == s2: return s1
+    left, right = s1, s2
     diff = len(s1) - len(s2)
     if diff > 0: s2 = (1,) * diff + s2
     elif diff < 0: s1 = (1,) * -diff + s1
     out_shape = []
-    for d1, d2 in zip(s1, s2):
+    for axis, (d1, d2) in enumerate(zip(s1, s2), start=-len(s1)):
         if d1 == d2: out_shape.append(d1)
         elif d1 == 1: out_shape.append(d2)
         elif d2 == 1: out_shape.append(d1)
-        else: raise ValueError(f"Shape mismatch: {s1} vs {s2}")
+        else:
+            raise ValueError(
+                f"Shape mismatch: cannot broadcast {left} and {right}. "
+                f"Axis {axis} has lengths {d1} and {d2}. They must match or one must be 1."
+            )
     return tuple(out_shape)
 
 
@@ -116,7 +146,7 @@ def _checked_shape(shape: Iterable[int]) -> tuple[int, ...]:
     try:
         shape = tuple(map(operator.index, shape))
     except TypeError:
-        raise ValueError("Tensor shape must use integers") from None
+        raise ValueError("Tensor shape must use integers in an iterable. For a vector, pass (length,).") from None
     if any(d < 0 for d in shape):
         raise ValueError(f"Expected nonnegative dimensions, got shape {shape}")
     return shape
@@ -156,8 +186,8 @@ class Storage:
     All tensor data is stored contiguously in this flat list.
     Strides are used to compute indices into this storage.
     """
-    def __init__(self, data: Union[List[float], Any]) -> None:
-        self.data = data if isinstance(data, list) else list(data)
+    def __init__(self, data: Iterable[float]) -> None:
+        self.data: list[float] = data if isinstance(data, list) else list(data)
         self.version = 0
     def __getitem__(self, idx: int) -> float:
         return self.data[idx]
@@ -168,6 +198,11 @@ class Storage:
         return len(self.data)
     def clone(self) -> 'Storage':
         return Storage(self.data[:])
+
+
+_Nested: TypeAlias = Union[float, Sequence["_Nested"]]
+_Operand: TypeAlias = Union["Tensor", _Nested]
+_Values: TypeAlias = Union[float, list["_Values"]]
 
 
 class Tensor:
@@ -186,8 +221,15 @@ class Tensor:
     References:
     - PyTorch Internals: http://blog.ezyang.com/2019/05/pytorch-internals/
     """
-    def __init__(self, data: Any, shape: Optional[Tuple[int, ...]] = None,
-                 strides: Optional[Tuple[int, ...]] = None, offset: int = 0,
+    storage: Storage
+    shape: tuple[int, ...]
+    strides: tuple[int, ...]
+    offset: int
+    requires_grad: bool
+    grad: Optional['Tensor']
+
+    def __init__(self, data: Union[Storage, _Operand], shape: Iterable[int] | None = None,
+                 strides: Iterable[int] | None = None, offset: int = 0,
                  requires_grad: bool = False) -> None:
         # Accept integer indices without silently truncating floats.
         if shape is not None:
@@ -215,7 +257,10 @@ class Tensor:
             shape = shape if shape is not None else inferred_shape
             # A dense input owns exactly the values described by its shape.
             if strides is None and offset == 0 and math.prod(shape) != len(flat_data):
-                raise ValueError(f"Cannot fit {len(flat_data)} values into shape {shape}")
+                raise ValueError(
+                    f"Cannot fit {len(flat_data)} values into shape {shape}. "
+                    f"Expected {math.prod(shape)} values."
+                )
 
         self.shape = shape
         self.strides = strides if strides is not None else get_strides(self.shape)
@@ -279,16 +324,20 @@ class Tensor:
 
     @staticmethod
     def _flatten(data: Any) -> Tuple[List[float], Tuple[int, ...]]:
-        """Recursively flatten nested lists/tuples into a 1D list and infer shape."""
-        if not isinstance(data, (list, tuple)): return [float(data)], ()
+        """Recursively flatten nested numeric sequences and infer their shape."""
+        if isinstance(data, (int, float, str, bytes, bytearray)) or not isinstance(data, Sequence):
+            return [float(data)], ()
         if len(data) == 0: return [], (0,)
-        flat_data = []
-        first_shape = None
-        for item in data:
-            f, s = Tensor._flatten(item)
-            flat_data.extend(f)
-            if first_shape is None: first_shape = s
-            elif s != first_shape: raise ValueError("Inconsistent shapes in data list")
+        items = iter(data)
+        flat_data, first_shape = Tensor._flatten(next(items))
+        for i, item in enumerate(items, start=1):
+            values, shape = Tensor._flatten(item)
+            if shape != first_shape:
+                raise ValueError(
+                    f"Inconsistent shapes in data list: item {i} has shape {shape}, "
+                    f"expected {first_shape} to match item 0. Use equally sized rows."
+                )
+            flat_data.extend(values)
         return flat_data, (len(data),) + first_shape
 
 
@@ -304,7 +353,11 @@ class Tensor:
 
     def item(self) -> float:
         """Extract scalar value from single-element tensor."""
-        if self.size != 1: raise ValueError("Only one-element tensors can be converted to scalars")
+        if self.size != 1:
+            raise ValueError(
+                f"item() expects one element, got {self.size} with shape {self.shape}. "
+                "Use to_list() for multiple values."
+            )
         return self.storage[self.offset]
 
 
@@ -316,6 +369,7 @@ class Tensor:
     def _values(self, shape: Optional[tuple] = None) -> Iterable[float]:
         """Read a tensor in logical order, optionally broadcasting to a compatible shape."""
         data = self.storage.data
+        indices: Iterable[int]
         if shape is None or shape == self.shape:
             if self.is_contiguous():
                 # A contiguous slice can still cover only part of its storage.
@@ -346,33 +400,61 @@ class Tensor:
 
 
     def __repr__(self) -> str:
-        if self.size <= 10:
-            return f"Tensor({self.to_list()}, shape={self.shape})"
-        return f"Tensor(shape={self.shape}, op='{self._op}')"
+        """Show logical values without expanding a large or deeply nested view."""
+        size = self.size
+        if size == 0:
+            values = "[]"
+        elif size <= 10 and self.ndim <= 4:
+            values = repr(self.to_list())
+        else:
+            # A flat preview only needs a handful of storage reads. Even a view
+            # with trillions of repeated elements has a cheap last element.
+            def value_at(index: int) -> str:
+                offset = self.offset
+                for width, stride in zip(reversed(self.shape), reversed(self.strides)):
+                    index, coordinate = divmod(index, width)
+                    offset += coordinate * stride
+                return repr(self.storage[offset])
+
+            if size <= 10:
+                preview = [value_at(i) for i in range(size)]
+            else:
+                preview = [value_at(i) for i in range(3)] + ["..."]
+                preview.extend(value_at(i) for i in range(size - 3, size))
+            values = "[" + ", ".join(preview) + "]"
+
+        if self.ndim <= 8:
+            shape = str(self.shape)
+        else:
+            first = ", ".join(map(str, self.shape[:3]))
+            last = ", ".join(map(str, self.shape[-3:]))
+            shape = f"({first}, ..., {last})"
+        op = f", op={self._op!r}" if self._op else ""
+        return f"Tensor({values}, shape={shape}, requires_grad={self.requires_grad}{op})"
 
 
     # --- Creation ---
     @staticmethod
-    def zeros(shape: Tuple[int, ...]) -> 'Tensor': 
+    def zeros(shape: Iterable[int]) -> 'Tensor':
         """Create tensor filled with zeros."""
         shape = _checked_shape(shape)
         return Tensor(Storage([0.0] * math.prod(shape)), shape)
     
     @staticmethod
-    def ones(shape: Tuple[int, ...]) -> 'Tensor': 
+    def ones(shape: Iterable[int]) -> 'Tensor':
         """Create tensor filled with ones."""
         shape = _checked_shape(shape)
         return Tensor(Storage([1.0] * math.prod(shape)), shape)
     
     @staticmethod
-    def randn(shape: Tuple[int, ...]) -> 'Tensor':
+    def randn(shape: Iterable[int]) -> 'Tensor':
         """Create tensor with standard normal distribution."""
         shape = _checked_shape(shape)
         data = [random.gauss(0, 1) for _ in range(math.prod(shape))]
         return Tensor(Storage(data), shape)
     
     @staticmethod
-    def uniform(shape: Tuple[int, ...], low: float = -1.0, high: float = 1.0) -> 'Tensor':
+    def uniform(shape: Iterable[int], low: float = -1.0, high: float = 1.0) -> 'Tensor':
         """Create tensor with uniform distribution."""
         shape = _checked_shape(shape)
         data = [random.uniform(low, high) for _ in range(math.prod(shape))]
@@ -387,8 +469,12 @@ class Tensor:
         if not all(isinstance(t, Tensor) for t in inputs):
             raise TypeError("Tensor.stack expects an iterable of Tensor objects")
         shape = inputs[0].shape
-        if any(t.shape != shape for t in inputs):
-            raise ValueError("Tensor.stack requires all tensors to have the same shape")
+        for i, tensor in enumerate(inputs):
+            if tensor.shape != shape:
+                raise ValueError(
+                    "Tensor.stack requires all tensors to have the same shape. "
+                    f"Item {i} has shape {tensor.shape}, expected {shape}."
+                )
 
         data = [value for t in inputs for value in t._values()]
         out = Tensor(Storage(data), (len(inputs),) + shape)
@@ -402,7 +488,7 @@ class Tensor:
         return out._record('Stack', inputs, _backward)
 
 
-    def _get_physical_index(self, logical_indices: List[int]) -> int:
+    def _get_physical_index(self, logical_indices: Iterable[int]) -> int:
         """Convert logical indices to physical storage index using strides."""
         idx = self.offset
         for k, stride in zip(logical_indices, self.strides):
@@ -410,7 +496,7 @@ class Tensor:
         return idx
 
 
-    def to_list(self) -> Any:
+    def to_list(self) -> _Values:
         """Convert tensor to nested Python list."""
         if self.ndim == 0: return self.storage[self.offset]
         if self.ndim == 1:
@@ -426,7 +512,7 @@ class Tensor:
 
 
     # --- Slicing ---
-    def __getitem__(self, idx: Any) -> 'Tensor':
+    def __getitem__(self, idx: int | slice | tuple[int | slice, ...]) -> 'Tensor':
         """
         Slice a tensor, supporting integer indexing and slice objects.
         
@@ -483,13 +569,18 @@ class Tensor:
 
     # --- Operations ---
 
-    def reshape(self, new_shape: Tuple[int, ...]) -> 'Tensor':
+    def reshape(self, new_shape: Iterable[int]) -> 'Tensor':
         """Reshape tensor to new shape. Copies data if tensor is non-contiguous."""
-        if self.strides != get_strides(self.shape):
+        new_shape = _checked_shape(new_shape)
+        current_size, new_size = self.size, math.prod(new_shape)
+        if current_size != new_size:
+            raise ValueError(
+                f"Shape mismatch: cannot reshape {self.shape} ({current_size} elements) "
+                f"to {new_shape} ({new_size} elements). "
+                "The element counts must match."
+            )
+        if not self.is_contiguous():
             return self.contiguous().reshape(new_shape)
-        current_size = self.size
-        new_size = reduce(operator.mul, new_shape, 1)
-        if current_size != new_size: raise ValueError(f"Shape mismatch: {self.shape} vs {new_shape}")
         out = Tensor(self.storage, new_shape, offset=self.offset)
 
         def _backward(out):
@@ -515,7 +606,7 @@ class Tensor:
         return self.reshape(self.shape[:start] + (size,) + self.shape[end + 1:])
 
 
-    def permute(self, dims: Tuple[int, ...]) -> 'Tensor':
+    def permute(self, dims: Sequence[int]) -> 'Tensor':
         """Permute tensor dimensions (reorder axes)."""
         new_shape = tuple(self.shape[i] for i in dims)
         new_strides = tuple(self.strides[i] for i in dims)
@@ -544,7 +635,7 @@ class Tensor:
         return Tensor(Storage(data), shape)
 
 
-    def add(self, other: Any) -> 'Tensor':
+    def add(self, other: _Operand) -> 'Tensor':
         """Element-wise addition with broadcasting."""
         other = other if isinstance(other, Tensor) else Tensor(other)
         out = self._binary(other, operator.add)
@@ -558,7 +649,7 @@ class Tensor:
         return out._record('+', (self, other), _backward)
 
 
-    def sub(self, other: Any) -> 'Tensor':
+    def sub(self, other: _Operand) -> 'Tensor':
         """Subtract in one pass without materializing a negated operand."""
         other = other if isinstance(other, Tensor) else Tensor(other)
         out = self._binary(other, operator.sub)
@@ -572,7 +663,7 @@ class Tensor:
         return out._record('-', (self, other), _backward)
 
 
-    def mul(self, other: Any) -> 'Tensor':
+    def mul(self, other: _Operand) -> 'Tensor':
         """Element-wise multiplication with broadcasting."""
         other = other if isinstance(other, Tensor) else Tensor(other)
         out = self._binary(other, operator.mul)
@@ -586,7 +677,7 @@ class Tensor:
         return out._record('*', (self, other), _backward, save=(self, other))
 
 
-    def div(self, other: Any) -> 'Tensor':
+    def div(self, other: _Operand) -> 'Tensor':
         """Element-wise division with broadcasting. Handles division by zero like NumPy."""
         other = other if isinstance(other, Tensor) else Tensor(other)
         out = self._binary(other, _divide)
@@ -600,29 +691,40 @@ class Tensor:
         return out._record('/', (self, other), _backward, save=(self, other))
 
 
-    def matmul(self, other: Any) -> 'Tensor':
+    def matmul(self, other: _Operand) -> 'Tensor':
         """Multiply vectors or matrices, broadcasting any batch dimensions."""
         other = other if isinstance(other, Tensor) else Tensor(other)
 
         if self.ndim == 0 or other.ndim == 0:
-            raise ValueError(f"matmul: inputs must have at least 1 dimension, got shapes {self.shape} and {other.shape}")
+            raise ValueError(
+                f"matmul: inputs must have at least 1 dimension, got shapes {self.shape} and {other.shape}. "
+                "Use * for scalar multiplication."
+            )
+        inner = other.shape[0] if other.ndim == 1 else other.shape[-2]
+        if self.shape[-1] != inner:
+            raise ValueError(
+                f"matmul: input shapes {self.shape} and {other.shape} are not compatible. "
+                f"The inner dimensions must match, got {self.shape[-1]} and {inner}."
+            )
         if self.ndim == 1 or other.ndim == 1:
             # Promote vectors to a row or column, then undo just those axes.
             # Reshape also routes gradients through the existing matrix rules.
             left = self.reshape((1, self.size)) if self.ndim == 1 else self
             right = other.reshape((other.size, 1)) if other.ndim == 1 else other
-            result = left @ right
-            shape = list(result.shape)
+            matrix = left @ right
+            shape = list(matrix.shape)
             if self.ndim == 1:
                 del shape[-2]
             if other.ndim == 1:
                 del shape[-1]
-            return result.reshape(tuple(shape))
+            return matrix.reshape(tuple(shape))
 
-        if self.shape[-1] != other.shape[-2]:
-            raise ValueError(f"matmul: input shapes {self.shape} and {other.shape} are not compatible for matrix multiplication")
-
-        batch_shape = broadcast_shapes(self.shape[:-2], other.shape[:-2])
+        try:
+            batch_shape = broadcast_shapes(self.shape[:-2], other.shape[:-2])
+        except ValueError as error:
+            raise ValueError(
+                f"matmul: batch dimensions of {self.shape} and {other.shape} are incompatible. {error}"
+            ) from None
         M, N, P = self.shape[-2], self.shape[-1], other.shape[-1]
         out_shape = batch_shape + (M, P)
         if N == 0 or 0 in out_shape:
@@ -664,9 +766,9 @@ class Tensor:
         return out._record('@', (self, other), _backward, save=(self, other))
 
 
-    def sum(self, axis: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False) -> 'Tensor':
+    def sum(self, axis: _Axes = None, keepdim: bool = False, *, dim: _Axes = None) -> 'Tensor':
         """Sum tensor along specified axes."""
-        axes = self._reduction_axes(axis)
+        axes = self._reduction_axes(_axes_arg(axis, dim))
         shape, expanded, strides = self._reduction_layout(axes, keepdim)
         totals = [0.0] * math.prod(shape)
         for slot, value in zip(_offsets(self.shape, strides), self._values()):
@@ -680,7 +782,7 @@ class Tensor:
         return out._record('Sum', (self,), _backward)
 
 
-    def _reduction_axes(self, axis) -> Tuple[int, ...]:
+    def _reduction_axes(self, axis: _Axes) -> Tuple[int, ...]:
         """Normalize negative axes and accept 0 or -1 for a scalar."""
         if axis is None:
             return tuple(range(self.ndim))
@@ -708,24 +810,25 @@ class Tensor:
         return shape, expanded, strides
 
 
-    def max(self, axis: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False) -> 'Tensor':
+    def max(self, axis: _Axes = None, keepdim: bool = False, *, dim: _Axes = None) -> 'Tensor':
         """Reduce along the given axes, sharing gradients equally among tied maxima."""
-        return self._extreme("Max", axis, keepdim)
+        return self._extreme("Max", _axes_arg(axis, dim), keepdim)
 
 
-    def min(self, axis: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False) -> 'Tensor':
+    def min(self, axis: _Axes = None, keepdim: bool = False, *, dim: _Axes = None) -> 'Tensor':
         """Reduce along the given axes, sharing gradients equally among tied minima."""
-        return self._extreme("Min", axis, keepdim)
+        return self._extreme("Min", _axes_arg(axis, dim), keepdim)
 
 
-    def argmax(self, axis: Optional[int] = None, keepdim: bool = False) -> 'Tensor':
+    def argmax(self, axis: int | None = None, keepdim: bool = False, *, dim: int | None = None) -> 'Tensor':
         """Return the first maximum index along one axis or in logical row-major order."""
-        if isinstance(axis, (tuple, list)):
+        selected = _axes_arg(axis, dim)
+        if isinstance(selected, (tuple, list)):
             raise TypeError("argmax expects one integer axis or None")
-        return self._extreme("Argmax", axis, keepdim)
+        return self._extreme("Argmax", selected, keepdim)
 
 
-    def _extreme(self, op: str, axis, keepdim: bool) -> 'Tensor':
+    def _extreme(self, op: str, axis: _Axes, keepdim: bool) -> 'Tensor':
         axes = self._reduction_axes(axis)
         if any(self.shape[d] == 0 for d in axes):
             raise ValueError(f"{op} cannot reduce an empty axis")
@@ -774,9 +877,9 @@ class Tensor:
         return out._record(op, (self,), _backward, save=(self, out))
 
 
-    def mean(self, axis: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False) -> 'Tensor':
+    def mean(self, axis: _Axes = None, keepdim: bool = False, *, dim: _Axes = None) -> 'Tensor':
         """Mean of tensor along specified axes."""
-        axes = self._reduction_axes(axis)
+        axes = self._reduction_axes(_axes_arg(axis, dim))
         count = math.prod(self.shape[d] for d in axes)
         return self.sum(axis=axes, keepdim=keepdim) / count
 
@@ -904,9 +1007,9 @@ class Tensor:
         return out._record('Sigmoid', (self,), _backward, save=(out,))
 
 
-    def softmax(self, axis: int = -1) -> 'Tensor':
+    def softmax(self, axis: int = _DEFAULT_AXIS, *, dim: int | None = None) -> 'Tensor':
         """Normalize logits along one axis, subtracting the maximum for stability."""
-        axis = operator.index(axis)
+        axis = operator.index(_softmax_axis(axis, dim))
         rank = max(1, self.ndim)
         if not -rank <= axis < rank:
             raise ValueError(f"Softmax axis {axis} is out of range for shape {self.shape}")
@@ -937,7 +1040,11 @@ class Tensor:
         Use retain_graph=False on the last pass to release saved inputs and
         rules, including any shared with other outputs.
         """
-        if self.size != 1: raise RuntimeError("grad can be implicitly created only for scalar outputs")
+        if self.size != 1:
+            raise RuntimeError(
+                f"backward() needs a single value, got {self.size} elements with shape {self.shape}. "
+                "Use sum().backward() or mean().backward() to reduce the output first."
+            )
         if not self.requires_grad:
             return
 
@@ -980,14 +1087,14 @@ class Tensor:
 
 
     # --- Operator Overloads ---
-    def __add__(self, other: Any) -> 'Tensor': return self.add(other)
-    def __mul__(self, other: Any) -> 'Tensor': return self.mul(other)
+    def __add__(self, other: _Operand) -> 'Tensor': return self.add(other)
+    def __mul__(self, other: _Operand) -> 'Tensor': return self.mul(other)
     def __pow__(self, other: float) -> 'Tensor': return self.pow(other)
-    def __sub__(self, other: Any) -> 'Tensor': return self.sub(other)
+    def __sub__(self, other: _Operand) -> 'Tensor': return self.sub(other)
     def __neg__(self) -> 'Tensor': return self * -1
-    def __truediv__(self, other: Any) -> 'Tensor': return self.div(other)
-    def __matmul__(self, other: Any) -> 'Tensor': return self.matmul(other)
-    def __radd__(self, other: Any) -> 'Tensor': return Tensor(other) + self
-    def __rmul__(self, other: Any) -> 'Tensor': return Tensor(other) * self
-    def __rsub__(self, other: Any) -> 'Tensor': return Tensor(other) - self
-    def __rtruediv__(self, other: Any) -> 'Tensor': return Tensor(other).div(self)
+    def __truediv__(self, other: _Operand) -> 'Tensor': return self.div(other)
+    def __matmul__(self, other: _Operand) -> 'Tensor': return self.matmul(other)
+    def __radd__(self, other: _Operand) -> 'Tensor': return Tensor(other) + self
+    def __rmul__(self, other: _Operand) -> 'Tensor': return Tensor(other) * self
+    def __rsub__(self, other: _Operand) -> 'Tensor': return Tensor(other) - self
+    def __rtruediv__(self, other: _Operand) -> 'Tensor': return Tensor(other).div(self)

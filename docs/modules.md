@@ -23,6 +23,7 @@ mode changes.
 | Method | Effect |
 | --- | --- |
 | `children()` | Iterate over direct submodules. |
+| `summary()` | Return the layer tree, named tensor shapes, element counts and training status as a string. |
 | `train(mode=True)` | Set the boolean `training` flag recursively and return the module. New modules start in training mode. |
 | `eval()` | Call `train(False)`. This disables dropout and selects running statistics where available. |
 | `parameters()`, `named_parameters()` | Return a list of parameter tensors or iterate over `(name, tensor)` pairs. A shared parameter appears once, under its first path. |
@@ -49,12 +50,51 @@ Run a new forward pass after restoring weights before calling `backward()`.
 
 ```
 
+### Inspect a model
+
+`print(model)` lists the layer settings and paths. Use `print(model.summary())`
+to include the shapes and sizes of the model's parameters and persistent
+buffers. Neither command runs a forward pass, so inspection needs no sample
+batch and leaves dropout and batch normalization untouched.
+
+```python
+import stdgrad as sg
+
+model = sg.Sequential(sg.Linear(2, 3), sg.ReLU(), sg.Linear(3, 1))
+print(model.summary())
+```
+
+```text
+Sequential(
+  (0): Linear(in_features=2, out_features=3)
+  (1): ReLU()
+  (2): Linear(in_features=3, out_features=1)
+)
+
+Name  Shape   Count  Kind
+0.w   (2, 3)      6  trainable
+0.b   (3,)        3  trainable
+2.w   (3, 1)      3  trainable
+2.b   (1,)        1  trainable
+
+Total parameters: 13
+Trainable parameters: 13
+Buffer elements: 0
+```
+
+The first layer has six weights and three biases. The last layer adds three
+weights and one bias. Freezing a parameter by setting `requires_grad=False`
+reduces the trainable count while preserving the total. Shared tensors count
+once under their first path, just as in `named_parameters()`. Buffer elements
+such as running statistics are counted separately.
+
 ## Linear and activations
 
 `sg.Linear(in_features, out_features)` applies `x @ w + b` along the last
 dimension. Input shape `(..., in_features)` becomes `(..., out_features)`.
 The weight `w` has shape `(in_features, out_features)`. The bias `b` starts
-at zero and has shape `(out_features,)`.
+at zero and has shape `(out_features,)`. For a batch shaped `(32, 4)`, use
+`in_features=4`. The first dimension counts examples.
 
 The following activations preserve shape.
 
@@ -63,7 +103,7 @@ The following activations preserve shape.
 | `sg.ReLU()` | Take `max(0, x)` elementwise. The gradient at zero is zero. |
 | `sg.Tanh()` | Apply the hyperbolic tangent elementwise. |
 | `sg.Sigmoid()` | Map each value to `1 / (1 + exp(-x))`. |
-| `sg.Softmax(dim=-1)` | Convert logits to probabilities along one axis. Subtract the maximum before exponentiation for stability. |
+| `sg.Softmax(dim=-1)` | Convert logits to probabilities along one axis. Use either `dim` or its keyword alias `axis`. Subtract the maximum before exponentiation for stability. |
 
 ## Embedding, normalization and dropout
 

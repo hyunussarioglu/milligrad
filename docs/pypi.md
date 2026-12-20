@@ -6,11 +6,12 @@ with Python 3.10 or newer and has no required third-party dependencies.
 
 ## Installation
 
-For a production release on PyPI, run `python -m pip install stdgrad` in a
-virtual environment. If you are testing the candidate on TestPyPI, follow
-the [TestPyPI installation instructions](https://github.com/hyunussarioglu/stdgrad#try-the-010-wheel).
+```bash
+python -m pip install stdgrad
+```
+
 For examples with the bundled datasets, follow the
-[source checkout instructions](https://github.com/hyunussarioglu/stdgrad#installation).
+[source checkout instructions](https://github.com/hyunussarioglu/stdgrad#install-from-source).
 
 ## Differentiate a batch
 
@@ -30,7 +31,7 @@ Both rows share a bias. Its gradient is the sum of the two contributions.
 ## Continue learning
 
 - [Work through a classifier in Jupyter](https://github.com/hyunussarioglu/stdgrad/blob/main/examples/notebook_tutorial.ipynb).
-- [Explore the API](https://github.com/hyunussarioglu/stdgrad/blob/main/docs/api.md) for layers, attention, optimizers and training.
+- [Explore the API](https://hyunussarioglu.github.io/stdgrad/api/) for layers, attention, optimizers and training.
 - [Run the examples from a source checkout](https://github.com/hyunussarioglu/stdgrad#examples) to classify flowers, recognize handwritten digits or train a character Transformer.
 
 The library uses the [MIT license](https://github.com/hyunussarioglu/stdgrad/blob/main/LICENSE).

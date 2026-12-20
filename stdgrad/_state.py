@@ -36,7 +36,7 @@ def nonnegative(value, name: str) -> float:
 
 def pack_tensor(tensor: Tensor) -> dict:
     """Snapshot logical values only, excluding history and unrelated view storage."""
-    values = tensor.detach().reshape((tensor.size,)).to_list()
+    values = list(tensor._values())
     for value in values:
         finite_number(value, "tensor data")
     return {"shape": list(tensor.shape), "data": values}
