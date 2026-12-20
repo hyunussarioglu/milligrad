@@ -102,7 +102,9 @@ print(f"Imported {dist.name} {dist.version} from {sg.__file__}")
 
 def check_install(artifact, version):
     with tempfile.TemporaryDirectory() as folder:
-        venv.create(folder, with_pip=True)
+        # Match python -m venv. Relocatable POSIX builds can lose the path to
+        # their standard library when the executable is copied.
+        venv.create(folder, with_pip=True, symlinks=os.name != "nt")
         python = Path(folder) / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
         def run(*args):
