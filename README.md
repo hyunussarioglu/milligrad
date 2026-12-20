@@ -10,9 +10,9 @@ to multidimensional tensors, broadcasting and batched neural networks.
 
 ## Installation
 
-Install `stdgrad` from a checkout in a fresh virtual environment while
-the first release is in preparation. The checkout includes the examples,
-datasets and tutorial.
+Version 0.1.0 is in preparation. To run the examples, use a source
+checkout in a fresh virtual environment. It includes the datasets and
+tutorial.
 
 ```bash
 git clone https://github.com/hyunussarioglu/stdgrad.git
@@ -28,12 +28,27 @@ The bundled [Iris example](examples/iris.py) trains for six epochs on 120 flower
 With its default seed it correctly classifies 27 of the 30 held-out flowers.
 The data is included in the checkout, so training works offline.
 
+### Try the 0.1.0 wheel
+
+If you have the [local build](docs/releasing.md#build-and-verify), install
+the wheel in a separate virtual environment. The wheel contains just the
+library. Run these commands from the directory containing `dist/`.
+
+```bash
+python -m pip install --no-deps ./dist/stdgrad-0.1.0-py3-none-any.whl
+python -I -c "import stdgrad as sg; print(sg.__version__)"
+```
+
+The second command should print `0.1.0`. Isolated mode keeps the checkout
+off Python's import path so the command exercises the installed package.
+
 ### Try the notebook
 
 The [tutorial](examples/notebook_tutorial.ipynb) starts with the derivative
 of a rectangle's area. Train a classifier to distinguish portrait from
 landscape, inspect its mistake on a nearly square rectangle and restart
-training from a checkpoint. Run these commands in the same environment.
+training from a checkpoint. Run these commands in the checkout with the
+editable install.
 
 ```bash
 python -m pip install -e ".[notebook]"

@@ -8,3 +8,4 @@ dist/
 .ipynb_checkpoints/
 .pytest_cache/
 .cache/
+/SHA256SUMS

@@ -4,8 +4,12 @@ Follow a gradient from a scalar loss through a neural network, down to the
 individual tensor operations that computed it. StdGrad runs on the CPU
 with Python 3.10 or newer and has no required third-party dependencies.
 
-The package name is `stdgrad` for both installation and imports. To install
-from a source checkout, run `python -m pip install .` in the repository root.
+## Installation
+
+For a published release, install the library in a virtual environment with
+`python -m pip install stdgrad`. To work through the examples with the
+bundled datasets, follow the
+[source checkout instructions](https://github.com/hyunussarioglu/stdgrad#installation).
 
 ## Differentiate a batch
 

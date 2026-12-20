@@ -1,0 +1,117 @@
+name: Release
+run-name: stdgrad ${{ inputs.version }} · ${{ inputs.target }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Build only, rehearse on TestPyPI, or promote a rehearsal to PyPI
+        type: choice
+        options: [build, testpypi, pypi]
+        default: build
+        required: true
+      version:
+        description: Exact version without a leading v
+        type: string
+        required: true
+      rehearsal:
+        description: Successful TestPyPI run ID (required only for PyPI)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stdgrad-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Require passing main CI for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ci=$(gh run list --workflow tests.yml --branch main --commit "$GITHUB_SHA" \
+            --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          [[ "$ci" =~ ^[0-9]+$ ]] || { echo "No successful Tests run for $GITHUB_SHA"; exit 1; }
+      - run: python -m pip install ".[release]"
+      - name: Build the sdist and wheel
+        if: inputs.target != 'pypi'
+        run: python -m build
+      - name: Reuse the successful rehearsal from this exact commit
+        if: inputs.target == 'pypi'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.rehearsal }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "Enter the TestPyPI run ID"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" | jq -e '
+            .path == ".github/workflows/release.yml" and .event == "workflow_dispatch" and
+            .head_branch == "main" and .head_sha == env.GITHUB_SHA and .conclusion == "success"'
+          gh run download "$RUN" --name testpypi-files --dir dist
+      - name: Verify the exact release files
+        env:
+          VERSION: ${{ inputs.version }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          python -m twine check --strict dist/*
+          flags=()
+          if [[ "$TARGET" == pypi ]]; then flags+=(--index testpypi); fi
+          python scripts/check_dist.py --version "$VERSION" "${flags[@]}"
+          sha256sum dist/* >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.target }}-files
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: inputs.target == 'testpypi' || inputs.target == 'pypi'
+    needs: prepare
+    environment: ${{ inputs.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.target }}-files
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: ${{ inputs.target == 'pypi' && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
+
+  verify:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.target }}-files
+          path: dist/
+      - name: Compare the published bytes and test both installs
+        env:
+          TARGET: ${{ inputs.target }}
+          VERSION: ${{ inputs.version }}
+        run: python scripts/check_dist.py --index "$TARGET" --version "$VERSION"
