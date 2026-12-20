@@ -1,10 +1,12 @@
 """Install and exercise each distribution in its own clean environment."""
 
 import argparse
+from datetime import date
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -20,6 +22,15 @@ INDEXES = {
     "testpypi": ("test.pypi.org", "test-files.pythonhosted.org"),
     "pypi": ("pypi.org", "files.pythonhosted.org"),
 }
+
+
+def check_release_notes(version, changelog):
+    """Keep unreleased builds out of both public indexes."""
+    heading = rf"^## {re.escape(version)} \(([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})\)$"
+    match = re.search(heading, changelog, re.MULTILINE)
+    if not match:
+        raise ValueError(f"Expected a dated changelog entry for {version}")
+    date.fromisoformat(match.group(1))
 
 
 def check_index(index, version, artifacts):
@@ -123,9 +134,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", nargs="?", type=Path, default=ROOT / "dist")
     parser.add_argument("--version", help="Require this exact release version")
+    parser.add_argument("--require-dated-notes", action="store_true",
+                        help="Require a dated changelog entry before publishing")
     parser.add_argument("--index", choices=INDEXES, help="Compare both files with a live index")
     args = parser.parse_args()
     version, wheel, source = distributions(args.directory.resolve(), args.version)
+    if args.require_dated_notes:
+        check_release_notes(version, (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
     check_contents(wheel, source)
     if args.index:
         check_index(args.index, version, (wheel, source))

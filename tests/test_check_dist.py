@@ -9,6 +9,15 @@ import pytest
 from scripts import check_dist
 
 
+def test_release_requires_a_date_for_the_requested_version():
+    notes = "# Changelog\n\n## 0.1.0 (unreleased)\n\n## 0.0.1 (2026-01-02)"
+    with pytest.raises(ValueError, match="dated changelog"):
+        check_dist.check_release_notes("0.1.0", notes)
+    with pytest.raises(ValueError):
+        check_dist.check_release_notes("0.1.0", notes.replace("unreleased", "2026-02-30"))
+    check_dist.check_release_notes("0.1.0", notes.replace("unreleased", "2026-02-28"))
+
+
 @pytest.fixture
 def artifacts(tmp_path):
     wheel = tmp_path / "stdgrad-0.1.0-py3-none-any.whl"

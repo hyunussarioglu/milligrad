@@ -69,6 +69,7 @@ jobs:
         run: |
           python -m twine check --strict dist/*
           flags=()
+          if [[ "$TARGET" != build ]]; then flags+=(--require-dated-notes); fi
           if [[ "$TARGET" == pypi ]]; then flags+=(--index testpypi); fi
           python scripts/check_dist.py --version "$VERSION" "${flags[@]}"
           sha256sum dist/* >> "$GITHUB_STEP_SUMMARY"

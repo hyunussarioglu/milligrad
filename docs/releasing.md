@@ -19,8 +19,10 @@ For a stable 1.x series, reserve major increments for breaking changes.
 Checkpoint format numbers evolve separately from package versions.
 
 1. Review the unreleased notes, Python minimum, [PyPI description](pypi.md),
-   public API and dataset attribution. Record the release date in the changelog
-   once the release is approved.
+   public API and dataset attribution. Once approved, update the installation
+   section in the README and replace `unreleased` with the release date in
+   the changelog heading, using `## 0.1.0 (YYYY-MM-DD)` for the first release.
+   Both public upload targets require a dated entry. Local builds do not.
 2. Merge the reviewed changes and check that CI passed for the selected
    commit. Use a clean checkout of that commit with an empty `dist/` directory.
 3. Build and test the exact files you plan to publish. A new build requires
