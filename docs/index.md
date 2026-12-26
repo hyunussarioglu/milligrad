@@ -14,8 +14,8 @@ python -c "import stdgrad as sg; print(sg.__version__)"
 The examples on this page work with StdGrad 0.1.0 and later.
 [Model summaries](modules.md#inspect-a-model), [seed helpers](reproducibility.md)
 and [progress callbacks](training.md#report-progress) require 0.2.0 or later.
-If your package index still offers 0.1.0, you can
-[install from source](https://github.com/hyunussarioglu/stdgrad#install-from-source).
+To try the [debugging tools and training charts](debugging.md) in the
+unreleased 0.3.0, [install from source](https://github.com/hyunussarioglu/stdgrad#install-from-source).
 
 ## Follow a gradient
 

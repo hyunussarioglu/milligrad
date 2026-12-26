@@ -14,6 +14,7 @@ validation:
 
 nav:
   - Getting started: index.md
+  - Debugging and training insights: debugging.md
   - API reference:
       - All public names: api.md
       - Tensors and autograd: tensors.md

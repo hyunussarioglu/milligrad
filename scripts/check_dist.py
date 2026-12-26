@@ -70,7 +70,7 @@ def check_contents(wheel, source):
             raise ValueError("Missing wheel license")
     required = modules | {"pyproject.toml", "MANIFEST.in", "LICENSE", "README.md", "CHANGELOG.md", "demo.py",
                           "scripts/check_dist.py", "benchmarks/tensor_ops.py", "mkdocs.yml"}
-    for pattern in ("docs/*.md", "docs/assets/*.js", "docs/assets/*.css",
+    for pattern in ("docs/*.md", "docs/assets/*.js", "docs/assets/*.css", "docs/assets/*.svg",
                     "tests/*.py", "examples/*.py", "examples/*.ipynb",
                     "examples/*.svg", "examples/data/*.csv", "examples/data/*.md"):
         required.update(p.relative_to(ROOT).as_posix() for p in ROOT.glob(pattern))

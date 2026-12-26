@@ -7,7 +7,8 @@ Use `import stdgrad as sg`. All the names below are available directly on
 
 This reference tracks the main branch. Run `print(sg.__version__)` to
 check your installed version. The [installation guide](index.md#install)
-lists the features that require 0.2.0 or later.
+lists version requirements. The [debugging guide](debugging.md) covers
+the additions in the unreleased 0.3.0.
 
 | Topic | Public names |
 | --- | --- |
@@ -15,6 +16,9 @@ lists the features that require 0.2.0 or later.
 | [Gradient recording](tensors.md#no_grad) | `no_grad`, `is_grad_enabled` |
 | [Reproducible experiments](reproducibility.md) | `manual_seed`, `seeded` |
 | [Graph inspection](tensors.md#to_dot) | `to_dot` |
+| [Numerical derivatives](debugging.md#check-a-backward-rule) | `gradcheck` |
+| [Anomaly detection](debugging.md#find-the-first-invalid-operation) | `detect_anomaly`, `is_anomaly_enabled` |
+| [Parameters and gradients](debugging.md#inspect-one-batch) | `TensorStats`, `tensor_stats`, `parameter_stats`, `gradient_stats`, `check_gradients` |
 | [Model composition and state](modules.md#module-and-sequential) | `Module`, `Sequential` |
 | [Dense layers and activations](modules.md#linear-and-activations) | `Linear`, `ReLU`, `Tanh`, `Sigmoid`, `Softmax` |
 | [Embeddings and regularization](modules.md#embedding-normalization-and-dropout) | `Embedding`, `LayerNorm`, `Dropout` |
@@ -27,6 +31,7 @@ lists the features that require 0.2.0 or later.
 | [Learning rate schedules](optimization.md#learning-rate-schedulers) | `LRScheduler`, `StepLR`, `CosineAnnealingLR`, `LinearWarmup` |
 | [One epoch](training.md#train_epoch-and-evaluate) | `train_epoch`, `evaluate` |
 | [Training runs and early stopping](training.md#fit-and-history) | `fit`, `History` |
+| [Learning curves](debugging.md#plot-a-training-run) | `plot_history` |
 | [Classification metrics](training.md#classification-metrics) | `ClassificationMetrics`, `accuracy`, `precision`, `recall`, `f1_score`, `confusion_matrix` |
 | [Saving and resuming](training.md#checkpoints) | `save_checkpoint`, `load_checkpoint` |
 

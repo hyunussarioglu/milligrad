@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 704 352" role="img" font-family="system-ui, sans-serif" font-size="13" fill="#475569">
+<title>Loss by epoch</title><desc>Epochs 1–20. Training started at 12.07 and ended at 0.02055. Validation started at 33.57 and ended at 0.02158.</desc>
+<rect width="704" height="352" fill="white"/>
+<text x="24" y="32" font-size="22" font-weight="600" fill="#0f172a">Loss</text>
+<text x="24" y="54">Epochs 1–20</text>
+<path d="M88 286H664" stroke="#dce3eb"/>
+<text x="76" y="290" text-anchor="end">0</text>
+<path d="M88 236H664" stroke="#dce3eb"/>
+<text x="76" y="240" text-anchor="end">8.39</text>
+<path d="M88 186H664" stroke="#dce3eb"/>
+<text x="76" y="190" text-anchor="end">16.8</text>
+<path d="M88 136H664" stroke="#dce3eb"/>
+<text x="76" y="140" text-anchor="end">25.2</text>
+<path d="M88 86H664" stroke="#dce3eb"/>
+<text x="76" y="90" text-anchor="end">33.6</text>
+<text x="88.00" y="311" text-anchor="middle">1</text>
+<text x="178.95" y="311" text-anchor="middle">4</text>
+<text x="269.89" y="311" text-anchor="middle">7</text>
+<text x="391.16" y="311" text-anchor="middle">11</text>
+<text x="482.11" y="311" text-anchor="middle">14</text>
+<text x="573.05" y="311" text-anchor="middle">17</text>
+<text x="664.00" y="311" text-anchor="middle">20</text>
+<text x="376" y="337" text-anchor="middle">Epoch</text>
+<path d="M368 27h26" stroke="#08776d" stroke-width="3"/>
+<text x="402" y="32">Final training</text>
+<text x="402" y="55" font-size="18" font-weight="600" fill="#08776d">0.02055</text>
+<polyline points="88.00,214.10 118.32,238.97 148.63,255.08 178.95,265.55 209.26,272.37 239.58,276.84 269.89,279.79 300.21,281.74 330.53,283.04 360.84,283.92 391.16,284.52 421.47,284.93 451.79,285.21 482.11,285.42 512.42,285.56 542.74,285.67 573.05,285.74 603.37,285.80 633.68,285.84 664.00,285.88" fill="none" stroke="#08776d" stroke-width="2.5" stroke-linejoin="round"/>
+<circle cx="88.00" cy="214.10" r="5" fill="#08776d" stroke="white"><title>Training, epoch 1: 12.07</title></circle>
+<circle cx="118.32" cy="238.97" r="5" fill="#08776d" stroke="white"><title>Training, epoch 2: 7.893</title></circle>
+<circle cx="148.63" cy="255.08" r="5" fill="#08776d" stroke="white"><title>Training, epoch 3: 5.189</title></circle>
+<circle cx="178.95" cy="265.55" r="5" fill="#08776d" stroke="white"><title>Training, epoch 4: 3.433</title></circle>
+<circle cx="209.26" cy="272.37" r="5" fill="#08776d" stroke="white"><title>Training, epoch 5: 2.287</title></circle>
+<circle cx="239.58" cy="276.84" r="5" fill="#08776d" stroke="white"><title>Training, epoch 6: 1.537</title></circle>
+<circle cx="269.89" cy="279.79" r="5" fill="#08776d" stroke="white"><title>Training, epoch 7: 1.043</title></circle>
+<circle cx="300.21" cy="281.74" r="5" fill="#08776d" stroke="white"><title>Training, epoch 8: 0.7155</title></circle>
+<circle cx="330.53" cy="283.04" r="5" fill="#08776d" stroke="white"><title>Training, epoch 9: 0.4968</title></circle>
+<circle cx="360.84" cy="283.92" r="5" fill="#08776d" stroke="white"><title>Training, epoch 10: 0.3495</title></circle>
+<circle cx="391.16" cy="284.52" r="5" fill="#08776d" stroke="white"><title>Training, epoch 11: 0.2492</title></circle>
+<circle cx="421.47" cy="284.93" r="5" fill="#08776d" stroke="white"><title>Training, epoch 12: 0.1801</title></circle>
+<circle cx="451.79" cy="285.21" r="5" fill="#08776d" stroke="white"><title>Training, epoch 13: 0.132</title></circle>
+<circle cx="482.11" cy="285.42" r="5" fill="#08776d" stroke="white"><title>Training, epoch 14: 0.09806</title></circle>
+<circle cx="512.42" cy="285.56" r="5" fill="#08776d" stroke="white"><title>Training, epoch 15: 0.07374</title></circle>
+<circle cx="542.74" cy="285.67" r="5" fill="#08776d" stroke="white"><title>Training, epoch 16: 0.05609</title></circle>
+<circle cx="573.05" cy="285.74" r="5" fill="#08776d" stroke="white"><title>Training, epoch 17: 0.0431</title></circle>
+<circle cx="603.37" cy="285.80" r="5" fill="#08776d" stroke="white"><title>Training, epoch 18: 0.03342</title></circle>
+<circle cx="633.68" cy="285.84" r="5" fill="#08776d" stroke="white"><title>Training, epoch 19: 0.02612</title></circle>
+<circle cx="664.00" cy="285.88" r="5" fill="#08776d" stroke="white"><title>Training, epoch 20: 0.02055</title></circle>
+<path d="M522 27h26" stroke="#b74710" stroke-width="3" stroke-dasharray="7 5"/>
+<text x="556" y="32">Final validation</text>
+<text x="556" y="55" font-size="18" font-weight="600" fill="#b74710">0.02158</text>
+<polyline points="88.00,86.00 118.32,157.18 148.63,202.89 178.95,232.27 209.26,251.18 239.58,263.36 269.89,271.22 300.21,276.31 330.53,279.61 360.84,281.76 391.16,283.16 421.47,284.08 451.79,284.69 482.11,285.10 512.42,285.37 542.74,285.55 573.05,285.68 603.37,285.77 633.68,285.83 664.00,285.87" fill="none" stroke="#b74710" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 5"/>
+<circle cx="88.00" cy="86.00" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 1: 33.57</title></circle>
+<circle cx="118.32" cy="157.18" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 2: 21.62</title></circle>
+<circle cx="148.63" cy="202.89" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 3: 13.95</title></circle>
+<circle cx="178.95" cy="232.27" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 4: 9.018</title></circle>
+<circle cx="209.26" cy="251.18" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 5: 5.845</title></circle>
+<circle cx="239.58" cy="263.36" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 6: 3.8</title></circle>
+<circle cx="269.89" cy="271.22" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 7: 2.48</title></circle>
+<circle cx="300.21" cy="276.31" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 8: 1.626</title></circle>
+<circle cx="330.53" cy="279.61" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 9: 1.072</title></circle>
+<circle cx="360.84" cy="281.76" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 10: 0.7117</title></circle>
+<circle cx="391.16" cy="283.16" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 11: 0.4762</title></circle>
+<circle cx="421.47" cy="284.08" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 12: 0.3215</title></circle>
+<circle cx="451.79" cy="284.69" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 13: 0.2193</title></circle>
+<circle cx="482.11" cy="285.10" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 14: 0.1513</title></circle>
+<circle cx="512.42" cy="285.37" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 15: 0.1058</title></circle>
+<circle cx="542.74" cy="285.55" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 16: 0.07489</title></circle>
+<circle cx="573.05" cy="285.68" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 17: 0.05377</title></circle>
+<circle cx="603.37" cy="285.77" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 18: 0.03914</title></circle>
+<circle cx="633.68" cy="285.83" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 19: 0.02888</title></circle>
+<circle cx="664.00" cy="285.87" r="3" fill="#b74710" stroke="white"><title>Validation, epoch 20: 0.02158</title></circle>
+</svg>

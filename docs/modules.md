@@ -24,6 +24,8 @@ mode changes.
 | --- | --- |
 | `children()` | Iterate over direct submodules. |
 | `summary()` | Return the layer tree, named tensor shapes, element counts and training status as a string. |
+| `register_forward_hook(hook)` | [Observe a layer](debugging.md#observe-a-layer) after each call. Returns a removable handle. |
+| `register_backward_hook(hook)` | [Inspect local gradients](debugging.md#observe-a-layer) after each backward pass. Returns a removable handle. |
 | `train(mode=True)` | Set the boolean `training` flag recursively and return the module. New modules start in training mode. |
 | `eval()` | Call `train(False)`. This disables dropout and selects running statistics where available. |
 | `parameters()`, `named_parameters()` | Return a list of parameter tensors or iterate over `(name, tensor)` pairs. A shared parameter appears once, under its first path. |

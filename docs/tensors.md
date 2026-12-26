@@ -237,11 +237,19 @@ False False
 
 ## to_dot
 
-`sg.to_dot(output, *, names=None)` returns Graphviz DOT text. Pass a mapping
+`sg.to_dot(output, *, names=None, show_stats=False, max_nodes=None)`
+returns Graphviz DOT text. Pass a mapping
 from tensors to display names to label nodes. Shared tensors appear once
 with one edge per use. For tensors with up to four elements the graph
 includes values and available gradients. Call after `backward()` while the
 graph is retained. Only rendering the text requires Graphviz.
+
+In 0.3.0, `show_stats=True` adds finite minimum, maximum, mean and available
+gradient norms to tensors of any size. Red nodes show counts of nonfinite
+values or gradients. Set `max_nodes` to a positive integer to keep only the
+tensors nearest the output, breaking ties in input order. The label
+`inputs omitted` counts hidden input slots. See the
+[debugging example](debugging.md#inspect-a-graph) for a complete workflow.
 
 ```pycon
 >>> z = sg.Tensor(4, requires_grad=True)

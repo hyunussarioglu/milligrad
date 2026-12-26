@@ -14,16 +14,19 @@ Provides high-level components for building neural networks:
 import math
 import operator
 import random
-from collections import Counter
+from collections import Counter, OrderedDict
 from itertools import product
 from textwrap import indent
 from typing import Any, Callable, Iterable, List, TypeVar
 
 from stdgrad._convolution import _conv2d
+from stdgrad._hooks import BackwardHook, ForwardHook, HookHandle, observe_backward
 from stdgrad._pooling import _pool2d, _pool_settings
 from stdgrad._spatial import _pair
 from stdgrad._state import finite_number, pack_tensor, require_keys, unpack_tensor
+from stdgrad.anomaly import detect_anomaly
 from stdgrad.engine import Storage, Tensor, _DEFAULT_AXIS, _softmax_axis
+from stdgrad.grad_mode import is_grad_enabled
 
 
 _ModuleT = TypeVar("_ModuleT", bound="Module")
@@ -39,6 +42,8 @@ class Module:
 
     # Only explicitly declared tensors persist alongside the parameters.
     _buffer_names: tuple[str, ...] = ()
+    _forward_hooks: OrderedDict[object, ForwardHook] | None = None
+    _backward_hooks: OrderedDict[object, BackwardHook] | None = None
 
     def __init__(self) -> None:
         self.training = True
@@ -235,9 +240,36 @@ class Module:
         """Override this method to specify the computation performed by the module."""
         raise NotImplementedError(f"Implement forward() in {type(self).__name__} before calling it")
 
+    def register_forward_hook(self, hook: ForwardHook) -> HookHandle:
+        """Observe (module, positional inputs, output) after each successful call.
+
+        Treat the tensors as read-only. The hook's return value is ignored.
+        """
+        if self._forward_hooks is None:
+            self._forward_hooks = OrderedDict()
+        return HookHandle(self._forward_hooks, hook)
+
+    def register_backward_hook(self, hook: BackwardHook) -> HookHandle:
+        """Observe (module, input gradients, output gradients) after backward.
+
+        Receive a tuple per side, with None for any positional input without
+        a gradient. Register before the forward pass and keep the handle active
+        through backward. The hook's return value is ignored.
+        """
+        if self._backward_hooks is None:
+            self._backward_hooks = OrderedDict()
+        return HookHandle(self._backward_hooks, hook)
+
     def __call__(self, *args: Any, **kwargs: Any) -> Tensor:
-        """Allow module to be called like a function."""
-        return self.forward(*args, **kwargs)
+        """Run the layer and its registered observers."""
+        if self._backward_hooks and is_grad_enabled():
+            output = observe_backward(self, args, kwargs, self._backward_hooks)
+        else:
+            output = self.forward(*args, **kwargs)
+        if self._forward_hooks:
+            for hook in tuple(self._forward_hooks.values()):
+                hook(self, args, output)
+        return output
 
 
 def _fields(layer: object) -> Iterable[tuple[str | int, object]]:
@@ -735,7 +767,10 @@ def _attention(query: Tensor, key: Tensor, value: Tensor, causal: bool, dropout:
         # softmax gives future tokens exactly zero probability and gradient.
         rows, cols = scores.shape[-2:]
         mask = [0.0 if j <= i else -math.inf for i in range(rows) for j in range(cols)]
-        scores = scores + Tensor(mask, (rows, cols))
+        # The mask intentionally produces -inf. Check the unmasked scores
+        # and the softmax result, and still check the addition's backward rule.
+        with detect_anomaly(False):
+            scores = scores + Tensor(mask, (rows, cols))
     weights = scores.softmax(axis=-1)
     return dropout(weights) @ value
 

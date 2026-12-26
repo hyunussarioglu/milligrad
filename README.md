@@ -19,9 +19,10 @@ python -c "import stdgrad as sg; print(sg.__version__)"
 ```
 
 The five-minute example works with 0.1.0 and later. Model summaries,
-seed helpers and progress callbacks require 0.2.0 or later. If your
-package index still offers 0.1.0, [install from source](#install-from-source)
-to try those features. Existing 0.1.0 checkpoints work without conversion.
+seed helpers and progress callbacks require 0.2.0 or later. To try the
+[debugging tools](docs/debugging.md) in the unreleased 0.3.0,
+[install from source](#install-from-source). Existing 0.1.0 and 0.2.0
+checkpoints work without conversion.
 
 ### Train your first model in five minutes
 
@@ -79,6 +80,20 @@ uses three new features in 0.2.0.
   settings, tensor shapes and trainable parameter counts.
 - Pass [`on_epoch_end=report`](docs/training.md#fit-and-history) to `fit` to
   receive a copy of each new epoch's metrics.
+
+### Debug a training run
+
+Run `python -m examples.debug_training` from the checkout. The
+[example](examples/debug_training.py) checks derivatives, prints layer and
+parameter gradients, and writes `build/debug/batch.dot` and `build/debug/loss.svg`.
+Open the SVG in a browser to compare training and validation loss.
+
+![Training and validation loss both fall over 20 epochs.](docs/assets/training_history.svg)
+
+For a loss that becomes NaN, wrap one forward and backward pass in
+`with sg.detect_anomaly():`. If the loss stays flat, call
+`sg.check_gradients(model)` after `backward()` and before clipping.
+The [debugging guide](docs/debugging.md) shows how to interpret each result.
 
 ### Try the notebook
 
@@ -637,20 +652,25 @@ assert x.shape == (1, 2)  # The final sample in the saved epoch
 stdgrad/
 ├── __init__.py        # Package initialization and exports
 ├── _convolution.py    # Grouped image filters and gradients
+├── _hooks.py          # Forward and backward observers
 ├── _pooling.py        # Spatial max and average pooling
 ├── _spatial.py        # Shared window geometry
 ├── _state.py          # Validation for snapshots and training settings
+├── anomaly.py         # Report invalid values and gradients
 ├── checkpoint.py      # Save and restore training checkpoints
 ├── clip.py            # In-place gradient clipping by norm or value
 ├── data.py            # Datasets, subsets, splits and mini-batches
+├── diagnostics.py     # Parameter and gradient statistics
 ├── engine.py          # Core Tensor class with autograd and utilities
 ├── grad_mode.py       # Gradient recording contexts
+├── gradcheck.py       # Check derivatives with finite differences
 ├── graph.py           # Graphviz DOT export
 ├── losses.py          # Loss functions
 ├── lr_scheduler.py    # Warmup, step decay and cosine annealing
 ├── metrics.py         # Classification scores over one or many batches
 ├── nn.py              # Neural network modules
 ├── optim.py           # Optimizers (SGD, Adam, AdamW)
+├── plot.py            # Training history as standalone SVG
 ├── randomness.py      # Global and temporary random seeds
 └── training.py        # Train, evaluate, record history and resume a run
 examples/
@@ -658,6 +678,7 @@ examples/
 ├── basic_usage.py     # Basic usage examples
 ├── broadcasting_edge_cases.py # Broadcasting demonstrations
 ├── char_lm.py         # Train a causal Transformer to predict characters
+├── debug_training.py  # Inspect a batch and plot learning curves
 ├── digits.py          # Recognize handwritten digits with a small CNN
 ├── iris.py            # Classify flowers using shuffled mini-batches
 ├── next_token.py      # Learn the cycle of the four seasons
@@ -802,7 +823,9 @@ gradients, `3 + 5 = 8`.
 
 Import `to_dot` from `stdgrad` and call `to_dot(loss, names={x: "x", loss: "loss"})`
 to get Graphviz DOT text. Call it after `backward()` to see gradients for tensors with up to four
-elements. You can generate the text with Python alone. To render an SVG,
+elements. In 0.3.0, [`show_stats=True` and `max_nodes=20`](docs/tensors.md#to_dot)
+add statistics for larger tensors and limit the graph to the 20 nodes
+nearest the loss. You can generate the text with Python alone. To render an SVG,
 install [Graphviz](https://graphviz.org/download/) and run the example
 from the repository root.
 
@@ -909,6 +932,7 @@ included in the source archive. The wheel installs just the library.
 | Command | What to try |
 | --- | --- |
 | `python -m examples.typed_training` | Inspect a linear model and report selected epochs. |
+| `python -m examples.debug_training` | Check gradients, inspect a batch and save a loss chart. |
 | `python -m examples.basic_usage` | Compare model predictions before and after training. |
 | `python -m examples.autograd_graph` | Print the DOT graph for a shared bias. |
 | `python -m examples.broadcasting_edge_cases` | Inspect broadcasting rules and shape errors. |

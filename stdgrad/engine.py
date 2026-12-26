@@ -16,6 +16,7 @@ from functools import reduce
 import operator
 from typing import Any, Callable, Iterable, List, Optional, Tuple, TypeAlias, Union
 
+from stdgrad.anomaly import _check_finite, _forward_site, is_anomaly_enabled
 from stdgrad.grad_mode import is_grad_enabled, no_grad
 
 
@@ -23,6 +24,7 @@ from stdgrad.grad_mode import is_grad_enabled, no_grad
 
 
 _Axes: TypeAlias = int | tuple[int, ...] | list[int] | None
+_Backward: TypeAlias = Callable[["Tensor"], Optional[Callable[[], None]]]
 
 
 class _DefaultAxis(int):
@@ -269,16 +271,21 @@ class Tensor:
             self._validate_view()
         self.grad = None
         self.requires_grad = requires_grad
-        self._backward: Optional[Callable[['Tensor'], None]] = None
+        self._backward: Optional[_Backward] = None
         self._prev: Tuple['Tensor', ...] = ()
         self._op = ''
         self._saved_versions: Tuple[Tuple[Storage, int], ...] = ()
 
 
     def _record(self, op: str, inputs: Tuple['Tensor', ...],
-                backward: Callable[['Tensor'], None], *, save: Tuple['Tensor', ...] = ()) -> 'Tensor':
+                backward: _Backward, *, save: Tuple['Tensor', ...] = ()) -> 'Tensor':
         """Attach history to a new result only when differentiation needs it."""
-        if is_grad_enabled() and any(t.requires_grad for t in inputs):
+        if not is_grad_enabled():
+            return self
+        if is_anomaly_enabled():
+            self._forward_site = _forward_site()
+            _check_finite(self, f"Forward {op}", self._forward_site)
+        if any(t.requires_grad for t in inputs):
             self.requires_grad = True
             self._op = op
             self._prev = inputs
@@ -884,14 +891,19 @@ class Tensor:
         return self.sum(axis=axes, keepdim=keepdim) / count
 
 
-    def _unary(self, fn: Callable[[float], float]) -> 'Tensor':
+    def _unary(self, fn: Callable[[float], float], op: str = "") -> 'Tensor':
         """Read elements in logical order and write a new contiguous result."""
-        return Tensor(Storage(map(fn, self._values())), self.shape)
+        try:
+            return Tensor(Storage(map(fn, self._values())), self.shape)
+        except ArithmeticError as error:
+            if not op or not is_grad_enabled() or not is_anomaly_enabled():
+                raise
+            raise RuntimeError(f"Forward {op} failed for shape {self.shape}: {error}{_forward_site()}") from error
 
 
     def exp(self) -> 'Tensor':
         """Exponential function."""
-        out = self._unary(math.exp)
+        out = self._unary(math.exp, "Exp")
 
         def _backward(out):
             if not self.requires_grad: return
@@ -946,7 +958,7 @@ class Tensor:
 
     def pow(self, exponent: float) -> 'Tensor':
         """Power function."""
-        out = self._unary(lambda x: x ** exponent)
+        out = self._unary(lambda x: x ** exponent, f'^{exponent}')
 
         def _backward(out):
             if not self.requires_grad: return
@@ -1076,14 +1088,35 @@ class Tensor:
                 node.grad = None
         seed = Tensor.ones(self.shape)
         self.grad = seed if self.grad is None else self.grad + seed
+        checking = is_anomaly_enabled()
+        if checking:
+            _check_finite(self.grad, "Backward seed")
+        # Module observers run after all branches have contributed to the
+        # input gradients. Keep pending callbacks local to this pass.
+        observers = []
         while topo:
             node = topo.pop()
             if node._backward is not None:
-                node._backward(node)
+                try:
+                    observe = node._backward(node)
+                except ArithmeticError as error:
+                    if not checking:
+                        raise
+                    site = getattr(node, "_forward_site", "")
+                    raise RuntimeError(f"Backward {node._op} failed: {error}{site}") from error
+                if observe is not None:
+                    observers.append(observe)
+                if checking:
+                    for i, parent in enumerate(node._prev):
+                        if parent.requires_grad and parent.grad is not None:
+                            _check_finite(parent.grad, f"Backward {node._op} input {i}",
+                                          getattr(node, "_forward_site", ""))
                 if not retain_graph:
                     node._prev = ()
                     node._backward = None
                     node._saved_versions = ()
+        for observer in observers:
+            observer()
 
 
     # --- Operator Overloads ---

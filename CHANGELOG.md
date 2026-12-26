@@ -3,6 +3,30 @@
 This file tracks user-visible changes. See the [release guide](docs/releasing.md)
 for versioning and the steps to build and verify a distribution.
 
+## 0.3.0 (unreleased)
+
+Follow the [debugging guide](docs/debugging.md) or run
+[`python -m examples.debug_training`](examples/debug_training.py) to inspect
+one batch and compare learning curves.
+
+### Added
+
+- `gradcheck` compares individual output derivatives with central differences.
+- `detect_anomaly` reports invalid operation results and gradients, including
+  the forward call site when available.
+- `tensor_stats`, `parameter_stats` and `gradient_stats` return `TensorStats`
+  snapshots. `check_gradients` flags vanishing and exploding gradients and
+  distinguishes missing, frozen, empty, zero and nonfinite cases.
+- Removable forward and backward hooks on `Module` observe individual calls,
+  including repeated uses of a shared layer.
+- `plot_history` exports training and validation metrics as standalone SVG.
+  `to_dot` can show statistics, highlight nonfinite entries and limit graph size.
+
+### Compatibility
+
+All diagnostics are opt-in. The Python minimum remains 3.10, with no new
+runtime dependencies. Existing 0.1.0 and 0.2.0 checkpoints load unchanged.
+
 ## 0.2.0 (2026-12-26)
 
 StdGrad 0.2.0 makes it easier to inspect a model, repeat an experiment

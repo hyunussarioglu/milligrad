@@ -48,12 +48,13 @@ jobs:
           python -m twine check --strict dist/*
       - name: Test both distributions outside the checkout
         run: python scripts/check_dist.py
-      - name: Type check and run a client of the installed wheel
+      - name: Type check and run clients of the installed wheel
         run: |
           python -m pip install --force-reinstall --no-deps dist/*.whl
-          cp examples/typed_training.py "$RUNNER_TEMP/"
+          cp examples/typed_training.py examples/debug_training.py "$RUNNER_TEMP/"
           cd "$RUNNER_TEMP"
-          python -m mypy --strict --python-version 3.10 typed_training.py
+          python -m mypy --strict --python-version 3.10 typed_training.py debug_training.py
           python -I typed_training.py
+          python -I debug_training.py
       - name: Execute the tutorial in a fresh kernel
         run: jupyter nbconvert --to notebook --execute examples/notebook_tutorial.ipynb --output-dir "$RUNNER_TEMP"

@@ -122,6 +122,12 @@ empty.
 | `best_loss`, `best_epoch` | Lowest validation loss and the first epoch that reached it. Both are `None` without validation. |
 | `stopped_early` | Whether the run exhausted its patience. |
 
+Use [`sg.plot_history(history)`](debugging.md#plot-a-training-run) to
+compare training and validation loss in an SVG. For a closer look at an
+update, [inspect one batch](debugging.md#inspect-one-batch) before clipping
+or use a [layer hook](debugging.md#observe-a-layer) during `fit`. Parameter
+gradients after `fit` reflect the last training batch, including any clipping.
+
 ### Report progress
 
 By default, `fit` trains quietly. Set `verbose=True` to print each completed
