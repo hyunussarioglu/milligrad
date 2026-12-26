@@ -7,12 +7,15 @@ and uses only the standard library.
 ## Install
 
 ```bash
-python -m pip install stdgrad
+python -m pip install --upgrade stdgrad
+python -c "import stdgrad as sg; print(sg.__version__)"
 ```
 
-The examples on this page work with [0.1.0 on PyPI](https://pypi.org/project/stdgrad/).
-For the new 0.2.0 features, including model summaries and progress callbacks,
-use the [source checkout](https://github.com/hyunussarioglu/stdgrad#install-from-source).
+The examples on this page work with StdGrad 0.1.0 and later.
+[Model summaries](modules.md#inspect-a-model), [seed helpers](reproducibility.md)
+and [progress callbacks](training.md#report-progress) require 0.2.0 or later.
+If your package index still offers 0.1.0, you can
+[install from source](https://github.com/hyunussarioglu/stdgrad#install-from-source).
 
 ## Follow a gradient
 

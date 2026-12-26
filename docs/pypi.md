@@ -7,11 +7,12 @@ with Python 3.10 or newer and has no required third-party dependencies.
 ## Installation
 
 ```bash
-python -m pip install stdgrad
+python -m pip install --upgrade stdgrad
 ```
 
-For examples with the bundled datasets, follow the
-[source checkout instructions](https://github.com/hyunussarioglu/stdgrad#install-from-source).
+Version 0.2.0 adds [model summaries](https://hyunussarioglu.github.io/stdgrad/modules/#inspect-a-model),
+seed helpers, progress callbacks and type hints for editors. Checkpoints
+from 0.1.0 work without conversion.
 
 ## Differentiate a batch
 
@@ -27,6 +28,30 @@ Both rows share a bias. Its gradient is the sum of the two contributions.
 ([[3.0], [5.0]], 8.0)
 
 ```
+
+## Track training progress
+
+Train a linear layer on five examples of `y = 2x + 1`. Set a seed for
+initialization and use a callback to print the first and last losses.
+
+```pycon
+>>> import stdgrad as sg
+>>> x = sg.Tensor([[-2], [-1], [0], [1], [2]])
+>>> batches = sg.DataLoader(sg.TensorDataset(x, 2 * x + 1), batch_size=5)
+>>> with sg.seeded(7):
+...     model = sg.Linear(1, 1)
+>>> optimizer = sg.SGD(model.parameters(), lr=0.2)
+>>> def report(row):
+...     if row["epoch"] in (1, 20):
+...         print(f"Epoch {row['epoch']}, loss {row['train_loss']:.4f}")
+>>> history = sg.fit(model, batches, optimizer, sg.MSELoss(), epochs=20,
+...                  on_epoch_end=report)
+Epoch 1, loss 12.0670
+Epoch 20, loss 0.0000
+
+```
+
+Try `print(model.summary())` to inspect the learned weight and bias shapes.
 
 ## Continue learning
 

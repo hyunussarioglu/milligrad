@@ -10,11 +10,18 @@ to multidimensional tensors, broadcasting and batched neural networks.
 
 ## Installation
 
-Install the [latest release on PyPI](https://pypi.org/project/stdgrad/) in a virtual environment.
+Install or upgrade to the [latest release on PyPI](https://pypi.org/project/stdgrad/)
+in a virtual environment and check the installed version.
 
 ```bash
-python -m pip install stdgrad
+python -m pip install --upgrade stdgrad
+python -c "import stdgrad as sg; print(sg.__version__)"
 ```
+
+The five-minute example works with 0.1.0 and later. Model summaries,
+seed helpers and progress callbacks require 0.2.0 or later. If your
+package index still offers 0.1.0, [install from source](#install-from-source)
+to try those features. Existing 0.1.0 checkpoints work without conversion.
 
 ### Train your first model in five minutes
 
@@ -43,8 +50,7 @@ or [step through the optimizer](docs/api.md#follow-one-update).
 
 ### Install from source
 
-The example above runs on 0.1.0. For the **unreleased 0.2.0** features,
-the notebook and the bundled datasets, use a source checkout.
+The checkout includes the example scripts, notebook and datasets.
 
 ```bash
 git clone https://github.com/hyunussarioglu/stdgrad.git

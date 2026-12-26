@@ -19,7 +19,8 @@ Checkpoint format numbers evolve separately from package versions.
 
 1. Review the unreleased notes, Python minimum, [PyPI description](pypi.md),
    public API and dataset attribution. Once approved, update the installation
-   sections in the README and [getting started guide](index.md). Replace
+   sections in the README and [getting started guide](index.md). Check the
+   [API index](api.md) for references to the previous version. Replace
    `unreleased` with the release date in the changelog heading, for example
    `## 0.2.0 (YYYY-MM-DD)`.
    Both public upload targets require a dated entry. Local builds do not.
@@ -40,7 +41,7 @@ python -m pytest tests/ -q -rs
 jupyter nbconvert --to notebook --execute examples/notebook_tutorial.ipynb --output-dir build/tutorial
 python -m build
 python -m twine check --strict dist/*
-python scripts/check_dist.py --version 0.2.0
+python scripts/check_dist.py --version 0.2.0 --require-dated-notes
 (cd dist && sha256sum * > ../SHA256SUMS)
 ```
 
@@ -51,9 +52,11 @@ archive also includes tests, the tutorial, examples, benchmarks, and the
 
 `check_dist.py` checks archive contents and installs each file with
 `--no-deps` into a separate temporary environment. It verifies the installed
-version and import location, checks dependencies, differentiates a tensor and
-runs the Iris example. Building from source requires access to the build
-backend. If you used a different output directory, pass it to the script.
+version and import location, checks dependencies, differentiates a tensor,
+executes the examples from the PyPI description and runs the Iris example.
+Omit `--require-dated-notes` when testing an undated development build.
+Building from source requires access to the build backend. If you used
+a different output directory, pass it to the script.
 
 The [CI workflow](https://github.com/hyunussarioglu/stdgrad/blob/main/.github/workflows/tests.yml)
 also runs the suite on the minimum supported Python and compares results
