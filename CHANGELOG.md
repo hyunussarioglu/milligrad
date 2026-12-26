@@ -3,19 +3,25 @@
 This file tracks user-visible changes. See the [release guide](docs/releasing.md)
 for versioning and the steps to build and verify a distribution.
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-26)
+
+StdGrad 0.2.0 makes it easier to inspect a model, repeat an experiment
+and track training progress. Try the [interactive gradient example](https://hyunussarioglu.github.io/stdgrad/#follow-a-gradient)
+or run [the training example](examples/typed_training.py) to see all three features together.
 
 ### Added
 
 - Public type annotations and a `py.typed` marker in the installed library.
-- [Model summaries](docs/modules.md#inspect-a-model) with layer settings,
-  parameter shapes, trainable and frozen counts, and persistent buffers.
-- [`fit(..., on_epoch_end=...)`](docs/training.md#fit-and-history) to report
-  completed epochs, including after resuming training.
+- [`model.summary()`](docs/modules.md#inspect-a-model) shows layer settings,
+  parameter shapes, total and trainable parameter counts, and persistent
+  buffers without running a forward pass.
+- [`fit(..., on_epoch_end=...)`](docs/training.md#report-progress) passes a
+  copy of each new epoch's metrics to a callback after checkpointing.
+  Resuming a run skips epochs already in the checkpoint.
 - [`manual_seed` and `seeded`](docs/reproducibility.md) for reproducible
   initialization and dropout.
-- A [getting started guide](docs/index.md), an interactive gradient example
-  on the documentation site and a [typed training example](examples/typed_training.py).
+- [Searchable documentation](https://hyunussarioglu.github.io/stdgrad/)
+  with a five-minute training example and a guide to the public API.
 
 ### Changed
 
@@ -26,8 +32,13 @@ for versioning and the steps to build and verify a distribution.
   `dim=`. Existing positional arguments and defaults still work.
 - Tensor inputs accept numeric sequences such as `range` alongside lists and tuples.
 
-Existing 0.1.0 checkpoints need no conversion. The package still uses only
-the Python standard library at runtime.
+### Upgrading from 0.1.0
+
+- Existing checkpoints need no conversion. Python 3.10 or later is still
+  required, with no third-party runtime dependencies.
+- Pass integer feature counts to `Linear`. Boolean values now raise
+  `ValueError`. `Sequential` checks that each layer is callable when you
+  construct it. If your layers are in a list, use `sg.Sequential(*layers)`.
 
 ## 0.1.0 (2026-12-20)
 

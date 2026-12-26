@@ -116,6 +116,7 @@ def check_install(artifact, version):
         run("-m", "pip", "install", "--no-deps", "--no-cache-dir", artifact)
         run("-m", "pip", "check")
         run("-c", SMOKE, version)
+        run("-m", "doctest", ROOT / "docs" / "pypi.md")
         run(ROOT / "examples" / "iris.py")
 
 

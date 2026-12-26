@@ -5,9 +5,9 @@
 Use `import stdgrad as sg`. All the names below are available directly on
 `sg`. Follow the topic links for signatures, shapes, return values and examples.
 
-This reference tracks the main branch. To use features added since
-[0.1.0](https://pypi.org/project/stdgrad/0.1.0/), follow the
-[source installation instructions](https://github.com/hyunussarioglu/stdgrad#install-from-source).
+This reference tracks the main branch. Run `print(sg.__version__)` to
+check your installed version. The [installation guide](index.md#install)
+lists the features that require 0.2.0 or later.
 
 | Topic | Public names |
 | --- | --- |
